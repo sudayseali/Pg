@@ -421,8 +421,8 @@ export function UsersPage() {
             <input
               id="bal-amount"
               type="number"
-              min="0.01"
-              step="0.01"
+              min="0.001"
+              step="0.001"
               disabled={confirmStep}
               value={balanceAmount}
               onChange={(e) => {

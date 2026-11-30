@@ -186,7 +186,6 @@ export function TasksPage() {
       !taskForm.description.trim() ||
       !taskForm.targetUrl.trim() ||
       !Number.isFinite(rewardNum) ||
-      rewardNum <= 0 ||
       !Number.isFinite(maxNum) ||
       maxNum <= 0
     ) {
@@ -194,7 +193,16 @@ export function TasksPage() {
         variant: 'error',
         title: 'Invalid task fields',
         description:
-          'Provide a valid title, description, target URL, positive reward, and max completions.',
+          'Provide a valid title, description, target URL, reward, and max completions.',
+      });
+      return;
+    }
+
+    if (rewardNum < 0.001) {
+      pushToast({
+        variant: 'error',
+        title: 'Invalid task reward',
+        description: 'Minimum task reward is $0.001',
       });
       return;
     }
@@ -873,8 +881,8 @@ export function TasksPage() {
                 id="task-reward"
                 required
                 type="number"
-                step="0.01"
-                min="0.01"
+                step="0.001"
+                min="0.001"
                 value={taskForm.reward}
                 onChange={(e) => setTaskForm((p) => ({ ...p, reward: e.target.value }))}
                 className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100 focus:border-blue-500 focus:outline-none"

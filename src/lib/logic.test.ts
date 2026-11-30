@@ -108,6 +108,10 @@ test('Validation: rejects @telegram.local emails and validates reject reasons & 
     valid: true,
     amount: 12.5,
   });
+  assert.deepEqual(validateBalanceAdjustment('0.001', 'Micro-task payout credit'), {
+    valid: true,
+    amount: 0.001,
+  });
 });
 
 test('Idempotency key and image detection behave deterministically', () => {
@@ -124,6 +128,8 @@ test('Idempotency key and image detection behave deterministically', () => {
   assert.equal(isImageUrl('https://example.com/task-link'), false);
 
   assert.equal(formatUsd(1250.5), '$1,250.50');
+  assert.equal(formatUsd(0.001), '$0.001');
+  assert.equal(formatUsd(0.0015), '$0.0015');
 });
 
 test('Micro-task current_completions fallback prefers current_completions over completions_count', () => {
