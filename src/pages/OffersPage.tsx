@@ -30,6 +30,13 @@ import type {
 
 type OffersSubTab = 'analytics' | 'providers' | 'catalog' | 'conversions' | 'disputes';
 
+const DEFAULT_COMMISSION_CONFIG: OfferCommissionConfig = {
+  default_user_share_percent: 60,
+  min_user_reward_usd: 0.001,
+  max_user_reward_usd: 500,
+  provider_user_share_overrides: {},
+};
+
 export function OffersPage() {
   const { admin, refreshAdminData } = useAuth();
   const { pushToast } = useToast();
@@ -43,12 +50,7 @@ export function OffersPage() {
 
   // Analytics & Commission
   const [analytics, setAnalytics] = useState<OfferAnalytics | null>(null);
-  const [commission, setCommission] = useState<OfferCommissionConfig>({
-    default_user_share_percent: 60,
-    min_user_reward_usd: 0.01,
-    max_user_reward_usd: 500,
-    provider_user_share_overrides: {},
-  });
+  const [commission, setCommission] = useState<OfferCommissionConfig>(DEFAULT_COMMISSION_CONFIG);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [savingCommission, setSavingCommission] = useState(false);
 
@@ -106,9 +108,15 @@ export function OffersPage() {
       setAnalytics(analyticsRes.analytics);
       if (providersRes.commissionConfig) {
         setCommission({
-          default_user_share_percent: providersRes.commissionConfig.default_user_share_percent ?? 60,
-          min_user_reward_usd: providersRes.commissionConfig.min_user_reward_usd ?? 0.01,
-          max_user_reward_usd: providersRes.commissionConfig.max_user_reward_usd ?? 500,
+          default_user_share_percent:
+            providersRes.commissionConfig.default_user_share_percent ??
+            DEFAULT_COMMISSION_CONFIG.default_user_share_percent,
+          min_user_reward_usd:
+            providersRes.commissionConfig.min_user_reward_usd ??
+            DEFAULT_COMMISSION_CONFIG.min_user_reward_usd,
+          max_user_reward_usd:
+            providersRes.commissionConfig.max_user_reward_usd ??
+            DEFAULT_COMMISSION_CONFIG.max_user_reward_usd,
           provider_user_share_overrides:
             providersRes.commissionConfig.provider_user_share_overrides ?? {},
         });
@@ -223,6 +231,32 @@ export function OffersPage() {
   async function handleSaveCommission(e: React.FormEvent) {
     e.preventDefault();
     if (!canManageSettings || savingCommission) return;
+
+    if (
+      !Number.isFinite(commission.min_user_reward_usd) ||
+      commission.min_user_reward_usd < 0.001 ||
+      commission.min_user_reward_usd > 10
+    ) {
+      pushToast({
+        variant: 'error',
+        title: 'Invalid minimum user reward',
+        description: 'Min User Reward must be between $0.001 and $10.00.',
+      });
+      return;
+    }
+
+    if (
+      !Number.isFinite(commission.max_user_reward_usd) ||
+      commission.max_user_reward_usd < commission.min_user_reward_usd
+    ) {
+      pushToast({
+        variant: 'error',
+        title: 'Invalid maximum user reward',
+        description: 'Max User Reward must be greater than or equal to Min User Reward.',
+      });
+      return;
+    }
+
     setSavingCommission(true);
     try {
       await adminApi.updateCommissionConfig(commission);
@@ -370,10 +404,11 @@ export function OffersPage() {
         ? undefined
         : Number.parseFloat(disputeForm.creditAmount);
 
-    if (creditNum !== undefined && (!Number.isFinite(creditNum) || creditNum < 0)) {
+    if (creditNum !== undefined && (!Number.isFinite(creditNum) || creditNum < 0.001)) {
       pushToast({
         variant: 'error',
         title: 'Invalid credit amount',
+        description: 'Minimum goodwill credit is $0.001 (or leave blank for no credit).',
       });
       return;
     }
@@ -556,8 +591,9 @@ export function OffersPage() {
                 <input
                   id="comm-min"
                   type="number"
-                  min="0"
-                  step="0.01"
+                  min="0.001"
+                  max="10"
+                  step="0.001"
                   disabled={!canManageSettings}
                   value={commission.min_user_reward_usd}
                   onChange={(e) =>
@@ -579,8 +615,8 @@ export function OffersPage() {
                 <input
                   id="comm-max"
                   type="number"
-                  min="0"
-                  step="0.01"
+                  min="0.001"
+                  step="0.001"
                   disabled={!canManageSettings}
                   value={commission.max_user_reward_usd}
                   onChange={(e) =>
@@ -1387,9 +1423,9 @@ export function OffersPage() {
               <input
                 id="disp-credit"
                 type="number"
-                min="0"
-                step="0.01"
-                placeholder="0.00 (leave blank for no credit)"
+                min="0.001"
+                step="0.001"
+                placeholder="Leave blank for no credit (min 0.001)"
                 value={disputeForm.creditAmount}
                 onChange={(e) => setDisputeForm((f) => ({ ...f, creditAmount: e.target.value }))}
                 className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100"

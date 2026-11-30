@@ -134,6 +134,7 @@ export interface MicroTask {
   proof_instructions?: string;
   verification_type?: TaskVerificationType;
   verification_chat_id?: string | null;
+  allowed_countries?: string[] | string | null;
   status: 'active' | 'paused' | 'completed' | 'archived';
   created_at: string;
 }

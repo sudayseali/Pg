@@ -124,11 +124,11 @@ export function buildDailyActivitySeries(
     const absAmount = Math.abs(Number(tx.amount) || 0);
     bucket.txCount += 1;
     if (isOutflowTransaction(tx)) {
-      bucket.payouts = Number((bucket.payouts + absAmount).toFixed(2));
-      totalPayouts = Number((totalPayouts + absAmount).toFixed(2));
+      bucket.payouts = Number((bucket.payouts + absAmount).toFixed(4));
+      totalPayouts = Number((totalPayouts + absAmount).toFixed(4));
     } else {
-      bucket.revenue = Number((bucket.revenue + absAmount).toFixed(2));
-      totalRevenue = Number((totalRevenue + absAmount).toFixed(2));
+      bucket.revenue = Number((bucket.revenue + absAmount).toFixed(4));
+      totalRevenue = Number((totalRevenue + absAmount).toFixed(4));
     }
   }
 

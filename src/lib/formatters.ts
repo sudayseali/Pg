@@ -231,3 +231,64 @@ export function parseAutoTelegramProof(
   };
 }
 
+export const TASK_CATEGORIES = ['Social', 'Reviews', 'Apps', 'Sign Up', 'Other'] as const;
+export type TaskCategoryOption = (typeof TASK_CATEGORIES)[number];
+
+export function normalizeTaskCategory(category: string | null | undefined): TaskCategoryOption {
+  const clean = (category ?? '').trim().toLowerCase().replace(/[_-]+/g, ' ');
+  if (clean === 'social') return 'Social';
+  if (clean === 'reviews' || clean === 'review') return 'Reviews';
+  if (clean === 'apps' || clean === 'app') return 'Apps';
+  if (clean === 'sign up' || clean === 'signup') return 'Sign Up';
+  return 'Other';
+}
+
+export function parseAllowedCountriesInput(raw: string): {
+  valid: boolean;
+  countries: string[];
+  error?: string;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed || /^international$/i.test(trimmed)) {
+    return { valid: true, countries: ['International'] };
+  }
+
+  const tokens = trimmed
+    .split(',')
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  if (tokens.length === 0) {
+    return { valid: true, countries: ['International'] };
+  }
+
+  if (tokens.some((t) => /^international$/i.test(t))) {
+    if (tokens.length === 1) {
+      return { valid: true, countries: ['International'] };
+    }
+    return {
+      valid: false,
+      countries: [],
+      error: 'Use either "International" alone or comma-separated 2-letter ISO country codes (e.g. US, GB, CA, DE).',
+    };
+  }
+
+  const normalized: string[] = [];
+  for (const token of tokens) {
+    const upper = token.toUpperCase();
+    if (!/^[A-Z]{2}$/.test(upper)) {
+      return {
+        valid: false,
+        countries: [],
+        error: `Invalid country code "${token}". Use "International" or 2-letter ISO codes (e.g. US, GB, CA, DE).`,
+      };
+    }
+    if (!normalized.includes(upper)) {
+      normalized.push(upper);
+    }
+  }
+
+  return { valid: true, countries: normalized };
+}
+
+

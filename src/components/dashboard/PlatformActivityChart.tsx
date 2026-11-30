@@ -25,9 +25,13 @@ const PLOT_WIDTH = CHART_WIDTH - PAD_LEFT - PAD_RIGHT;
 const PLOT_HEIGHT = CHART_HEIGHT - PAD_TOP - PAD_BOTTOM;
 
 function formatCompactAxisUsd(value: number): string {
+  if (value === 0) return '$0';
   if (value >= 1000) {
     const k = value / 1000;
     return `$${Number.isInteger(k) ? k : k.toFixed(1)}k`;
+  }
+  if (value < 10) {
+    return formatUsd(value);
   }
   return `$${Math.round(value)}`;
 }
@@ -53,7 +57,7 @@ export function PlatformActivityChart({
     const magnitude = Math.pow(10, Math.floor(Math.log10(raw)));
     const normalized = raw / magnitude;
     const step = normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10;
-    return Math.max(10, Math.ceil((normalized * magnitude) / (step * magnitude / 4)) * (step * magnitude / 4));
+    return Math.max(0.004, Number(((Math.ceil((normalized * magnitude) / ((step * magnitude) / 4)) * ((step * magnitude) / 4))).toFixed(4)));
   }, [summary.maxValue]);
 
   const { revenueCoords, payoutsCoords, labelIndices } = useMemo(() => {

@@ -177,6 +177,7 @@ export const adminApi = {
     proofInstructions?: string;
     verificationType?: 'manual_screenshot' | 'auto_telegram_join';
     verificationChatId?: string;
+    allowedCountries?: string[];
   }) => callAdminApi<{ task: MicroTask }>('create_task', params),
 
   updateTaskStatus: (params: {

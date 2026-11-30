@@ -23,8 +23,12 @@ import {
   getTaskCompletedCount,
   isImageUrl,
   isSafeHttpUrl,
+  normalizeTaskCategory,
+  parseAllowedCountriesInput,
   parseAutoTelegramProof,
   parseJobLengthMinutes,
+  TASK_CATEGORIES,
+  type TaskCategoryOption,
   validateTelegramChatId,
 } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
@@ -60,7 +64,7 @@ export function TasksPage() {
   const [taskForm, setTaskForm] = useState<{
     title: string;
     description: string;
-    category: string;
+    category: TaskCategoryOption;
     reward: string;
     maxCompletions: string;
     targetUrl: string;
@@ -68,10 +72,11 @@ export function TasksPage() {
     proofInstructions: string;
     verificationType: TaskVerificationType;
     verificationChatId: string;
+    allowedCountries: string;
   }>({
     title: '',
     description: '',
-    category: 'social',
+    category: 'Social',
     reward: '0.25',
     maxCompletions: '100',
     targetUrl: '',
@@ -79,9 +84,11 @@ export function TasksPage() {
     proofInstructions: DEFAULT_MANUAL_PROOF_INSTRUCTIONS,
     verificationType: 'manual_screenshot',
     verificationChatId: '',
+    allowedCountries: 'International',
   });
   const [showAutoProofField, setShowAutoProofField] = useState(false);
   const [chatIdError, setChatIdError] = useState<string | null>(null);
+  const [countriesError, setCountriesError] = useState<string | null>(null);
 
   // Submissions state
   const [subFilter, setSubFilter] = useState<SubmissionFilter>('pending');
@@ -178,6 +185,7 @@ export function TasksPage() {
     e.preventDefault();
     if (creating) return;
     setChatIdError(null);
+    setCountriesError(null);
 
     const rewardNum = Number.parseFloat(taskForm.reward);
     const maxNum = Number.parseInt(taskForm.maxCompletions, 10);
@@ -207,6 +215,12 @@ export function TasksPage() {
       return;
     }
 
+    const countriesCheck = parseAllowedCountriesInput(taskForm.allowedCountries);
+    if (!countriesCheck.valid) {
+      setCountriesError(countriesCheck.error ?? 'Invalid allowed countries format.');
+      return;
+    }
+
     let normalizedChatId: string | undefined;
     if (taskForm.verificationType === 'auto_telegram_join') {
       const chatValidation = validateTelegramChatId(taskForm.verificationChatId);
@@ -224,7 +238,7 @@ export function TasksPage() {
       await adminApi.createTask({
         title: taskForm.title.trim(),
         description: taskForm.description.trim(),
-        category: taskForm.category.trim(),
+        category: normalizeTaskCategory(taskForm.category),
         reward: rewardNum,
         maxCompletions: maxNum,
         targetUrl: taskForm.targetUrl.trim(),
@@ -232,6 +246,7 @@ export function TasksPage() {
         proofInstructions: taskForm.proofInstructions.trim() || undefined,
         verificationType: taskForm.verificationType,
         verificationChatId: normalizedChatId,
+        allowedCountries: countriesCheck.countries,
       });
       pushToast({
         variant: 'success',
@@ -241,10 +256,11 @@ export function TasksPage() {
       setCreateOpen(false);
       setShowAutoProofField(false);
       setChatIdError(null);
+      setCountriesError(null);
       setTaskForm({
         title: '',
         description: '',
-        category: 'social',
+        category: 'Social',
         reward: '0.25',
         maxCompletions: '100',
         targetUrl: '',
@@ -252,6 +268,7 @@ export function TasksPage() {
         proofInstructions: DEFAULT_MANUAL_PROOF_INSTRUCTIONS,
         verificationType: 'manual_screenshot',
         verificationChatId: '',
+        allowedCountries: 'International',
       });
       await Promise.all([loadTasks(), refreshAdminData()]);
     } catch (err) {
@@ -434,7 +451,18 @@ export function TasksPage() {
                             {task.description}
                           </p>
                         </td>
-                        <td className="px-5 py-3.5 text-xs text-slate-300">{task.category}</td>
+                        <td className="px-5 py-3.5 text-xs text-slate-300">
+                          <p className="font-medium text-slate-200">
+                            {normalizeTaskCategory(task.category)}
+                          </p>
+                          {task.allowed_countries ? (
+                            <p className="mt-0.5 font-mono text-[11px] text-slate-400">
+                              {Array.isArray(task.allowed_countries)
+                                ? task.allowed_countries.join(', ')
+                                : task.allowed_countries}
+                            </p>
+                          ) : null}
+                        </td>
                         <td className="px-5 py-3.5">
                           {isAutoJoin ? (
                             <div>
@@ -846,16 +874,26 @@ export function TasksPage() {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label htmlFor="task-category" className="mb-1 block text-xs font-medium text-slate-300">
-                Category
+                Category (Mini App Tab)
               </label>
-              <input
+              <select
                 id="task-category"
                 required
-                type="text"
                 value={taskForm.category}
-                onChange={(e) => setTaskForm((p) => ({ ...p, category: e.target.value }))}
+                onChange={(e) =>
+                  setTaskForm((p) => ({
+                    ...p,
+                    category: normalizeTaskCategory(e.target.value),
+                  }))
+                }
                 className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
-              />
+              >
+                {TASK_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label htmlFor="task-length" className="mb-1 block text-xs font-medium text-slate-300">
@@ -902,6 +940,29 @@ export function TasksPage() {
                 className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
               />
             </div>
+          </div>
+
+          <div>
+            <label htmlFor="task-countries" className="mb-1 block text-xs font-medium text-slate-300">
+              Allowed Countries
+            </label>
+            <input
+              id="task-countries"
+              type="text"
+              value={taskForm.allowedCountries}
+              onChange={(e) => {
+                setTaskForm((p) => ({ ...p, allowedCountries: e.target.value }));
+                if (countriesError) setCountriesError(null);
+              }}
+              placeholder="International or US, GB, CA, DE"
+              className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+            />
+            {countriesError ? <p className="mt-1 text-xs text-red-400">{countriesError}</p> : null}
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+              Enter <span className="font-mono text-slate-200">International</span> or
+              comma-separated 2-letter ISO codes (<span className="font-mono">US, GB, CA, DE</span>
+              ) to match Mini App and <span className="font-mono">submit_task</span> geo filters.
+            </p>
           </div>
 
           <div>

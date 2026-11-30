@@ -12,6 +12,8 @@ import {
   getTaskCompletedCount,
   isImageUrl,
   isRejectedTelegramEmail,
+  normalizeTaskCategory,
+  parseAllowedCountriesInput,
   parseAutoTelegramProof,
   parseJobLengthMinutes,
   StructuredApiError,
@@ -252,4 +254,48 @@ test('SVG path generator and transaction badge classifier produce deterministic 
     isOutflow: false,
   });
 });
+
+test('Activity chart preserves 4-decimal precision for micro-task credits and fractional payouts', () => {
+  const refNow = new Date('2026-11-29T12:00:00Z');
+  const summary = buildDailyActivitySeries(
+    [
+      { id: 't1', type: 'task_reward', amount: 0.001, created_at: '2026-11-29T08:00:00Z' },
+      { id: 't2', type: 'offer_reward', amount: 0.0025, created_at: '2026-11-29T09:00:00Z' },
+      { id: 'w1', type: 'withdrawal', amount: -1.005, created_at: '2026-11-29T10:00:00Z' },
+    ],
+    '7D',
+    refNow,
+  );
+
+  assert.equal(summary.totalRevenue, 0.0035);
+  assert.equal(summary.totalPayouts, 1.005);
+  const today = summary.points[6];
+  assert.equal(today.revenue, 0.0035);
+  assert.equal(today.payouts, 1.005);
+});
+
+test('Task category normalization and Allowed Countries geo parser match Mini App contract', () => {
+  assert.equal(normalizeTaskCategory('social'), 'Social');
+  assert.equal(normalizeTaskCategory('Sign Up'), 'Sign Up');
+  assert.equal(normalizeTaskCategory('sign_up'), 'Sign Up');
+  assert.equal(normalizeTaskCategory('reviews'), 'Reviews');
+  assert.equal(normalizeTaskCategory('apps'), 'Apps');
+  assert.equal(normalizeTaskCategory('unknown_cat'), 'Other');
+
+  assert.deepEqual(parseAllowedCountriesInput(''), {
+    valid: true,
+    countries: ['International'],
+  });
+  assert.deepEqual(parseAllowedCountriesInput('international'), {
+    valid: true,
+    countries: ['International'],
+  });
+  assert.deepEqual(parseAllowedCountriesInput('us, gb, ca, de, US'), {
+    valid: true,
+    countries: ['US', 'GB', 'CA', 'DE'],
+  });
+  assert.equal(parseAllowedCountriesInput('USA, GB').valid, false);
+  assert.equal(parseAllowedCountriesInput('International, US').valid, false);
+});
+
 
