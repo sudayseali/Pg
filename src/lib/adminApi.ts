@@ -185,6 +185,13 @@ export const adminApi = {
     status: 'active' | 'paused' | 'completed' | 'archived';
   }) => callAdminApi<{ task: MicroTask }>('update_task_status', params),
 
+  deleteTask: (params: { taskId: string }) =>
+    callAdminApi<{
+      message: string;
+      deletedTaskId: string;
+      deletedSubmissionsCount: number;
+    }>('delete_task', params),
+
   getSubmissions: (params: {
     status: 'pending' | 'approved' | 'rejected' | 'all';
     page: number;
