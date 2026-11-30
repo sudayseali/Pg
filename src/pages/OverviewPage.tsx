@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { adminApi } from '../lib/adminApi';
+import { hasPermission } from '../lib/rbac';
 import {
   type ActivityWindow,
   buildDailyActivitySeries,
@@ -72,7 +73,15 @@ function KpiSparkline({
 }
 
 export function OverviewPage() {
-  const { stats, recentTransactions, openDisputesCount, loading: authLoading } = useAuth();
+  const {
+    admin,
+    stats,
+    recentTransactions,
+    openDisputesCount,
+    openSupportCount,
+    loading: authLoading,
+  } = useAuth();
+  const canManageSupport = hasPermission(admin?.role, 'manage_support');
   const [timeframe, setTimeframe] = useState<ActivityWindow>('7D');
   const [offerAnalytics, setOfferAnalytics] = useState<OfferAnalytics | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(true);
@@ -195,6 +204,18 @@ export function OverviewPage() {
       dotColor: 'bg-rose-400',
       countColor: openDisputesCount > 0 ? 'text-rose-300' : 'text-slate-300',
     },
+    ...(canManageSupport
+      ? [
+          {
+            label: 'Open Support Messages',
+            count: openSupportCount,
+            to: '/support',
+            linkLabel: 'View inbox',
+            dotColor: 'bg-indigo-400',
+            countColor: openSupportCount > 0 ? 'text-indigo-300' : 'text-slate-300',
+          },
+        ]
+      : []),
   ];
 
   const totalPayout = offerAnalytics?.totalProviderPayout ?? 0;

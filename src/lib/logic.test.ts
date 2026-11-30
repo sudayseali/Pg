@@ -47,6 +47,13 @@ test('RBAC: route guards block unauthorized roles', () => {
   assert.equal(canAccessRoute('finance', '/withdrawals'), true);
   assert.equal(canAccessRoute('finance', '/tasks'), false);
   assert.equal(canAccessRoute('moderator', '/security'), false);
+
+  assert.equal(canAccessRoute('super_admin', '/support'), true);
+  assert.equal(canAccessRoute('admin', '/support'), true);
+  assert.equal(canAccessRoute('moderator', '/support'), true);
+  assert.equal(canAccessRoute('support', '/support'), true);
+  assert.equal(canAccessRoute('finance', '/support'), false);
+  assert.equal(canAccessRoute('finance_admin', '/support'), false);
 });
 
 test('RBAC: prevents self-demotion and self-suspension for super_admin', () => {

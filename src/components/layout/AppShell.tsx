@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  MessageSquare,
   RefreshCw,
   Search,
   Settings,
@@ -47,7 +48,8 @@ function getInitials(nameOrEmail: string): string {
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { admin, stats, openDisputesCount, signOut, refreshAdminData } = useAuth();
+  const { admin, stats, openDisputesCount, openSupportCount, signOut, refreshAdminData } =
+    useAuth();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -97,6 +99,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           badge: openDisputesCount,
         },
         { path: '/users', label: 'Users & Wallets', icon: Users },
+        {
+          path: '/support',
+          label: 'Support Messages',
+          icon: MessageSquare,
+          badge: openSupportCount,
+        },
       ],
     },
     {
@@ -129,9 +137,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     : [];
   const canSearchUsers = canAccessRoute(admin?.role, '/users');
 
+  const canViewSupport = canAccessRoute(admin?.role, '/support');
   const pendingWithdrawals = stats?.pendingWithdrawals ?? 0;
   const pendingSubmissions = stats?.pendingSubmissions ?? 0;
-  const totalAlerts = pendingWithdrawals + pendingSubmissions + openDisputesCount;
+  const visibleSupportAlerts = canViewSupport ? openSupportCount : 0;
+  const totalAlerts =
+    pendingWithdrawals + pendingSubmissions + openDisputesCount + visibleSupportAlerts;
 
   async function handleRefresh() {
     setRefreshing(true);
@@ -419,6 +430,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         {formatNumber(openDisputesCount)}
                       </span>
                     </Link>
+                    {canViewSupport ? (
+                      <Link
+                        to="/support"
+                        onClick={() => setAlertsOpen(false)}
+                        className="flex items-center justify-between py-2 text-slate-300 hover:text-white"
+                      >
+                        <span>Open Support Messages</span>
+                        <span className="font-mono font-semibold text-amber-300">
+                          {formatNumber(openSupportCount)}
+                        </span>
+                      </Link>
+                    ) : null}
                   </div>
                 </div>
               ) : null}

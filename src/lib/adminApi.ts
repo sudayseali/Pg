@@ -16,9 +16,12 @@ import type {
   PaginatedAuditLogsResponse,
   PaginatedOffersResponse,
   PaginatedSubmissionsResponse,
+  PaginatedSupportMessagesResponse,
   PaginatedUsersResponse,
   PaginatedWithdrawalsResponse,
   ProviderSyncLog,
+  SupportMessage,
+  SupportMessageStatus,
 } from '../types/admin';
 
 let unauthorizedHandler: (() => void) | null = null;
@@ -276,4 +279,29 @@ export const adminApi = {
     role: string;
     status: string;
   }) => callAdminApi<{ admin: AdminTeamMember }>('update_admin_role', params),
+
+  // H. Support Messages Inbox
+  getSupportMessages: (params: {
+    status?: 'all' | SupportMessageStatus;
+    category?: string;
+    search?: string;
+    page: number;
+    limit: number;
+  }) => callAdminApi<PaginatedSupportMessagesResponse>('get_support_messages', params),
+
+  replySupportMessage: (params: {
+    messageId: string;
+    status: SupportMessageStatus;
+    adminReply: string;
+  }) =>
+    callAdminApi<{ message: SupportMessage; telegramNotified?: boolean }>(
+      'reply_support_message',
+      params,
+    ),
+
+  deleteSupportMessage: (params: { messageId: string }) =>
+    callAdminApi<{ deletedMessageId?: string; message?: string }>(
+      'delete_support_message',
+      params,
+    ),
 };

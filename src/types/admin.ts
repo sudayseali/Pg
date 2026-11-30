@@ -16,7 +16,8 @@ export type Permission =
   | 'view_transactions'
   | 'manage_settings'
   | 'view_audit_logs'
-  | 'manage_admins';
+  | 'manage_admins'
+  | 'manage_support';
 
 export interface AdminProfile {
   id?: string;
@@ -38,6 +39,7 @@ export interface DashboardStats {
   totalPlatformEarned: number;
   totalPaidOut: number;
   openDisputes?: number;
+  openSupportMessages?: number;
 }
 
 export interface RecentTransaction {
@@ -403,3 +405,38 @@ export interface ApiEnvelopeError {
 }
 
 export type ApiEnvelope<T> = ApiEnvelopeSuccess<T> | ApiEnvelopeError;
+
+export type SupportMessageStatus = 'open' | 'in_progress' | 'resolved' | 'closed';
+
+export interface SupportMessage {
+  id: string;
+  user_id?: string | null;
+  telegram_id?: string | number | null;
+  username?: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
+  category: string;
+  subject: string;
+  message: string;
+  status: SupportMessageStatus;
+  admin_reply?: string | null;
+  replied_by?: string | null;
+  replied_at?: string | null;
+  created_at: string;
+  updated_at?: string | null;
+  user?: {
+    id?: string;
+    telegram_id?: string | number | null;
+    username?: string | null;
+    first_name?: string | null;
+    last_name?: string | null;
+  } | null;
+}
+
+export interface PaginatedSupportMessagesResponse {
+  messages: SupportMessage[];
+  total: number;
+  openCount: number;
+  page: number;
+  limit: number;
+}

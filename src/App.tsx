@@ -9,6 +9,7 @@ import { WithdrawalsPage } from './pages/WithdrawalsPage';
 import { TasksPage } from './pages/TasksPage';
 import { OffersPage } from './pages/OffersPage';
 import { UsersPage } from './pages/UsersPage';
+import { SupportPage } from './pages/SupportPage';
 import { SecurityPage } from './pages/SecurityPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
@@ -79,6 +80,14 @@ export default function App() {
               element={
                 <ProtectedShell>
                   <UsersPage />
+                </ProtectedShell>
+              }
+            />
+            <Route
+              path="/support"
+              element={
+                <ProtectedShell>
+                  <SupportPage />
                 </ProtectedShell>
               }
             />

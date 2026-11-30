@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { adminApi, registerUnauthorizedHandler } from '../lib/adminApi';
 import { isRejectedTelegramEmail, StructuredApiError } from '../lib/formatters';
+import { hasPermission } from '../lib/rbac';
 import type { AdminProfile, DashboardStats, RecentTransaction } from '../types/admin';
 
 export interface AuthErrorState {
@@ -15,6 +16,8 @@ interface AuthContextValue {
   stats: DashboardStats | null;
   recentTransactions: RecentTransaction[];
   openDisputesCount: number;
+  openSupportCount: number;
+  setOpenSupportCount: (count: number) => void;
   loading: boolean;
   signingIn: boolean;
   authError: AuthErrorState | null;
@@ -32,6 +35,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [recentTransactions, setRecentTransactions] = useState<RecentTransaction[]>([]);
   const [openDisputesCount, setOpenDisputesCount] = useState<number>(0);
+  const [openSupportCount, setOpenSupportCount] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [signingIn, setSigningIn] = useState<boolean>(false);
   const [authError, setAuthError] = useState<AuthErrorState | null>(null);
@@ -41,6 +45,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setStats(null);
     setRecentTransactions([]);
     setOpenDisputesCount(0);
+    setOpenSupportCount(0);
     void supabase.auth.signOut();
     navigate('/login', { replace: true });
   }, [navigate]);
@@ -66,6 +71,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         } catch {
           // Optional secondary badge count; ignore if analytics fails
         }
+      }
+
+      if (hasPermission(data.admin?.role, 'manage_support')) {
+        if (typeof data.stats?.openSupportMessages === 'number') {
+          setOpenSupportCount(data.stats.openSupportMessages);
+        } else {
+          try {
+            const supportRes = await adminApi.getSupportMessages({
+              status: 'all',
+              page: 1,
+              limit: 1,
+            });
+            setOpenSupportCount(supportRes.openCount ?? 0);
+          } catch {
+            // Optional secondary badge count; ignore if support fetch fails
+          }
+        }
+      } else {
+        setOpenSupportCount(0);
       }
       return true;
     } catch (err) {
@@ -124,6 +148,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setStats(null);
         setRecentTransactions([]);
         setOpenDisputesCount(0);
+        setOpenSupportCount(0);
       }
     });
 
@@ -196,6 +221,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setStats(null);
     setRecentTransactions([]);
     setOpenDisputesCount(0);
+    setOpenSupportCount(0);
     setAuthError(null);
     navigate('/login', { replace: true });
   }, [navigate]);
@@ -213,6 +239,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         stats,
         recentTransactions,
         openDisputesCount,
+        openSupportCount,
+        setOpenSupportCount,
         loading,
         signingIn,
         authError,

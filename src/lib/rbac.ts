@@ -11,6 +11,7 @@ const ALL_PERMISSIONS: Permission[] = [
   'manage_settings',
   'view_audit_logs',
   'manage_admins',
+  'manage_support',
 ];
 
 export const ROLE_PERMISSION_MATRIX: Record<AdminRole, Permission[]> = {
@@ -30,8 +31,8 @@ export const ROLE_PERMISSION_MATRIX: Record<AdminRole, Permission[]> = {
     'manage_balances',
     'view_audit_logs',
   ],
-  moderator: ['view_dashboard', 'manage_tasks', 'review_submissions', 'manage_users'],
-  support: ['view_dashboard', 'manage_users', 'review_submissions', 'manage_tasks'],
+  moderator: ['view_dashboard', 'manage_tasks', 'review_submissions', 'manage_users', 'manage_support'],
+  support: ['view_dashboard', 'manage_users', 'review_submissions', 'manage_tasks', 'manage_support'],
 };
 
 export const ROLE_LABELS: Record<AdminRole, string> = {
@@ -74,6 +75,7 @@ export const ROUTE_RULES: NavRouteRule[] = [
     requiredAny: ['view_dashboard', 'manage_settings', 'review_submissions'],
   },
   { path: '/users', label: 'Users & Wallets', requiredAny: ['manage_users', 'manage_balances'] },
+  { path: '/support', label: 'Support Messages', requiredAny: ['manage_support'] },
   { path: '/security', label: 'Anti-Fraud & VPN', requiredAny: ['manage_settings'] },
   { path: '/settings', label: 'Settings', requiredAny: ['manage_settings'] },
   { path: '/audit-logs', label: 'Audit Logs', requiredAny: ['view_audit_logs'] },
