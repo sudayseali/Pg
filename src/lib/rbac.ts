@@ -68,6 +68,7 @@ export interface NavRouteRule {
 export const ROUTE_RULES: NavRouteRule[] = [
   { path: '/', label: 'Overview', requiredAny: ['view_dashboard'] },
   { path: '/withdrawals', label: 'Withdrawals', requiredAny: ['manage_withdrawals'] },
+  { path: '/transactions', label: 'Transactions', requiredAny: ['view_transactions'] },
   { path: '/tasks', label: 'Tasks & Proofs', requiredAny: ['manage_tasks', 'review_submissions'] },
   {
     path: '/offers',
@@ -92,7 +93,7 @@ export function canModifyAdmin(
   currentAdmin: Pick<AdminProfile, 'id' | 'email' | 'role'> | null | undefined,
   targetAdmin: { id: string; email: string },
   nextRole: AdminRole,
-  nextStatus: 'active' | 'inactive' | 'suspended',
+  nextStatus: 'active' | 'suspended',
 ): { allowed: boolean; reason?: string } {
   if (!currentAdmin || !hasPermission(currentAdmin.role, 'manage_admins')) {
     return { allowed: false, reason: 'Only super admins can modify team roles or status.' };

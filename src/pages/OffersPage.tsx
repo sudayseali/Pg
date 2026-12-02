@@ -852,9 +852,18 @@ export function OffersPage() {
                                   <button
                                     type="button"
                                     onClick={() => {
+                                      const validStatuses = [
+                                        'active',
+                                        'paused',
+                                        'pending_approval',
+                                        'disabled',
+                                      ];
+                                      const normalizedStatus = validStatuses.includes(p.status)
+                                        ? p.status
+                                        : 'disabled';
                                       setEditingProvider(p);
                                       setProviderForm({
-                                        status: p.status,
+                                        status: normalizedStatus,
                                         apiEnabled: p.api_enabled,
                                         customListingEnabled: p.custom_listing_enabled,
                                         syncEnabled: p.sync_enabled,
@@ -1294,7 +1303,8 @@ export function OffersPage() {
               >
                 <option value="active">Active</option>
                 <option value="paused">Paused</option>
-                <option value="inactive">Inactive</option>
+                <option value="pending_approval">Pending Approval</option>
+                <option value="disabled">Disabled</option>
               </select>
             </div>
             <div>

@@ -8,8 +8,10 @@ import {
   ExternalLink,
   Image as ImageIcon,
   Pause,
+  Pencil,
   Play,
   Plus,
+  Search,
   ShieldCheck,
   Trash2,
   X,
@@ -46,6 +48,22 @@ const DEFAULT_AUTO_PROOF_INSTRUCTIONS =
 
 type TasksSubTab = 'tasks' | 'submissions';
 type SubmissionFilter = 'pending' | 'approved' | 'rejected' | 'all';
+type TaskStatusFilter = 'all' | 'active' | 'paused' | 'completed' | 'archived';
+
+function formatAllowedCountriesForInput(raw: string[] | string | null | undefined): string {
+  if (!raw) return 'International';
+  if (Array.isArray(raw)) {
+    const cleaned = raw.map((c) => c.trim()).filter(Boolean);
+    return cleaned.length > 0 ? cleaned.join(', ') : 'International';
+  }
+  return raw.trim() || 'International';
+}
+
+function formatJobLengthForInput(raw: string | number | null | undefined): string {
+  if (raw === null || raw === undefined) return '2';
+  const parsed = parseJobLengthMinutes(raw);
+  return parsed !== undefined ? String(parsed) : String(raw);
+}
 
 export function TasksPage() {
   const { admin, refreshAdminData } = useAuth();
@@ -60,7 +78,15 @@ export function TasksPage() {
 
   // Tasks state
   const [tasks, setTasks] = useState<MicroTask[]>([]);
+  const [tasksTotal, setTasksTotal] = useState(0);
+  const [taskSearchInput, setTaskSearchInput] = useState('');
+  const [taskSearch, setTaskSearch] = useState('');
+  const [taskStatusFilter, setTaskStatusFilter] = useState<TaskStatusFilter>('all');
+  const [taskPage, setTaskPage] = useState(1);
+  const taskLimit = 15;
   const [tasksLoading, setTasksLoading] = useState(false);
+
+  // Create Task state
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [taskForm, setTaskForm] = useState<{
@@ -91,6 +117,40 @@ export function TasksPage() {
   const [showAutoProofField, setShowAutoProofField] = useState(false);
   const [chatIdError, setChatIdError] = useState<string | null>(null);
   const [countriesError, setCountriesError] = useState<string | null>(null);
+
+  // Edit Task state
+  const [editTarget, setEditTarget] = useState<MicroTask | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [editForm, setEditForm] = useState<{
+    title: string;
+    description: string;
+    category: TaskCategoryOption;
+    reward: string;
+    maxCompletions: string;
+    targetUrl: string;
+    jobLength: string;
+    proofInstructions: string;
+    verificationType: TaskVerificationType;
+    verificationChatId: string;
+    allowedCountries: string;
+    status: 'active' | 'paused' | 'completed' | 'archived';
+  }>({
+    title: '',
+    description: '',
+    category: 'Social',
+    reward: '0.25',
+    maxCompletions: '100',
+    targetUrl: '',
+    jobLength: '2',
+    proofInstructions: DEFAULT_MANUAL_PROOF_INSTRUCTIONS,
+    verificationType: 'manual_screenshot',
+    verificationChatId: '',
+    allowedCountries: 'International',
+    status: 'active',
+  });
+  const [editChatIdError, setEditChatIdError] = useState<string | null>(null);
+  const [editCountriesError, setEditCountriesError] = useState<string | null>(null);
+
   const [deleteTarget, setDeleteTarget] = useState<MicroTask | null>(null);
   const [deletingTaskId, setDeletingTaskId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -111,8 +171,31 @@ export function TasksPage() {
     if (!canManageTasks) return;
     setTasksLoading(true);
     try {
-      const res = await adminApi.getTasks();
-      setTasks(res.tasks ?? []);
+      const res = await adminApi.getTasks({
+        search: taskSearch.trim() || undefined,
+        status: taskStatusFilter,
+        page: taskPage,
+        limit: taskLimit,
+      });
+      const fetched = res.tasks ?? [];
+      if (typeof res.total === 'number') {
+        setTasks(fetched);
+        setTasksTotal(res.total);
+      } else {
+        const q = taskSearch.trim().toLowerCase();
+        const filtered = fetched.filter((t) => {
+          const matchesStatus = taskStatusFilter === 'all' || t.status === taskStatusFilter;
+          const matchesQuery =
+            !q ||
+            t.title.toLowerCase().includes(q) ||
+            t.description.toLowerCase().includes(q) ||
+            (t.category || '').toLowerCase().includes(q);
+          return matchesStatus && matchesQuery;
+        });
+        setTasksTotal(filtered.length);
+        const start = (taskPage - 1) * taskLimit;
+        setTasks(filtered.slice(start, start + taskLimit));
+      }
     } catch (err) {
       pushToast({
         variant: 'error',
@@ -122,7 +205,7 @@ export function TasksPage() {
     } finally {
       setTasksLoading(false);
     }
-  }, [canManageTasks, pushToast]);
+  }, [canManageTasks, taskSearch, taskStatusFilter, taskPage, pushToast]);
 
   const loadSubmissions = useCallback(async () => {
     if (!canReviewSubmissions) return;
@@ -339,6 +422,117 @@ export function TasksPage() {
     }
   }
 
+  function openEditTaskModal(task: MicroTask) {
+    setEditChatIdError(null);
+    setEditCountriesError(null);
+    setEditTarget(task);
+    setEditForm({
+      title: task.title ?? '',
+      description: task.description ?? '',
+      category: normalizeTaskCategory(task.category),
+      reward: String(task.reward ?? 0.25),
+      maxCompletions: String(task.max_completions ?? 100),
+      targetUrl: task.target_url ?? '',
+      jobLength: formatJobLengthForInput(task.job_length),
+      proofInstructions:
+        task.proof_instructions ??
+        (task.verification_type === 'auto_telegram_join'
+          ? DEFAULT_AUTO_PROOF_INSTRUCTIONS
+          : DEFAULT_MANUAL_PROOF_INSTRUCTIONS),
+      verificationType: task.verification_type ?? 'manual_screenshot',
+      verificationChatId: task.verification_chat_id ?? '',
+      allowedCountries: formatAllowedCountriesForInput(task.allowed_countries),
+      status: task.status ?? 'active',
+    });
+  }
+
+  async function handleUpdateTask(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editTarget || editing) return;
+    setEditChatIdError(null);
+    setEditCountriesError(null);
+
+    const rewardNum = Number.parseFloat(editForm.reward);
+    const maxNum = Number.parseInt(editForm.maxCompletions, 10);
+    if (
+      !editForm.title.trim() ||
+      !editForm.description.trim() ||
+      !editForm.targetUrl.trim() ||
+      !Number.isFinite(rewardNum) ||
+      !Number.isFinite(maxNum) ||
+      maxNum <= 0
+    ) {
+      pushToast({
+        variant: 'error',
+        title: 'Invalid task fields',
+        description:
+          'Provide a valid title, description, target URL, reward, and max completions.',
+      });
+      return;
+    }
+
+    if (rewardNum < 0.001) {
+      pushToast({
+        variant: 'error',
+        title: 'Invalid task reward',
+        description: 'Minimum task reward is $0.001',
+      });
+      return;
+    }
+
+    const countriesCheck = parseAllowedCountriesInput(editForm.allowedCountries);
+    if (!countriesCheck.valid) {
+      setEditCountriesError(countriesCheck.error ?? 'Invalid allowed countries format.');
+      return;
+    }
+
+    let normalizedChatId: string | null = null;
+    if (editForm.verificationType === 'auto_telegram_join') {
+      const chatValidation = validateTelegramChatId(editForm.verificationChatId);
+      if (!chatValidation.valid || !chatValidation.normalized) {
+        setEditChatIdError(chatValidation.error ?? 'Invalid Telegram Chat ID.');
+        return;
+      }
+      normalizedChatId = chatValidation.normalized;
+    }
+
+    const parsedMinutes = parseJobLengthMinutes(editForm.jobLength);
+
+    setEditing(true);
+    try {
+      await adminApi.updateTask({
+        taskId: editTarget.id,
+        title: editForm.title.trim(),
+        description: editForm.description.trim(),
+        category: normalizeTaskCategory(editForm.category),
+        reward: rewardNum,
+        maxCompletions: maxNum,
+        targetUrl: editForm.targetUrl.trim(),
+        jobLength: parsedMinutes ?? (editForm.jobLength.trim() || undefined),
+        proofInstructions: editForm.proofInstructions.trim() || undefined,
+        allowedCountries: countriesCheck.countries,
+        verificationType: editForm.verificationType,
+        verificationChatId: normalizedChatId,
+        status: editForm.status,
+      });
+      pushToast({
+        variant: 'success',
+        title: 'Micro-task updated',
+        description: editForm.title.trim(),
+      });
+      setEditTarget(null);
+      await Promise.all([loadTasks(), refreshAdminData()]);
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Failed to update task',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setEditing(false);
+    }
+  }
+
   async function handleReview(decision: 'approved' | 'rejected') {
     if (!selectedSub || reviewing) return;
     setReviewing(true);
@@ -444,22 +638,87 @@ export function TasksPage() {
       </div>
 
       {subTab === 'tasks' && canManageTasks ? (
-        <div className="overflow-hidden fintech-card rounded-xl">
-          {tasksLoading ? (
-            <TableSkeleton rows={5} cols={5} />
-          ) : tasks.length === 0 ? (
-            <div className="px-6 py-12 text-center">
-              <p className="text-sm text-slate-400">No micro-tasks configured yet.</p>
-              <button
-                type="button"
-                onClick={() => setCreateOpen(true)}
-                className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Create First Task</span>
-              </button>
+        <div className="space-y-4">
+          <div className="fintech-card flex flex-wrap items-center justify-between gap-3 rounded-xl p-3.5">
+            <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-[#060913] p-1">
+              {(['all', 'active', 'paused', 'completed', 'archived'] as TaskStatusFilter[]).map(
+                (st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => {
+                      setTaskStatusFilter(st);
+                      setTaskPage(1);
+                    }}
+                    className={`rounded-md px-3 py-1.5 text-xs font-medium capitalize transition-colors ${
+                      taskStatusFilter === st
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-400 hover:text-slate-100'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ),
+              )}
             </div>
-          ) : (
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setTaskPage(1);
+                setTaskSearch(taskSearchInput.trim());
+              }}
+              className="flex items-center gap-2"
+            >
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="search"
+                  aria-label="Search micro-tasks"
+                  value={taskSearchInput}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setTaskSearchInput(next);
+                    if (!next.trim() && taskSearch) {
+                      setTaskSearch('');
+                      setTaskPage(1);
+                    }
+                  }}
+                  placeholder="Search title, category..."
+                  className="h-9 w-56 rounded-lg border border-slate-800 bg-[#060913] pl-8 pr-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                className="h-9 rounded-lg border border-slate-700 bg-slate-800/80 px-3 text-xs font-medium text-slate-200 hover:bg-slate-700"
+              >
+                Search
+              </button>
+            </form>
+          </div>
+
+          <div className="overflow-hidden fintech-card rounded-xl">
+            {tasksLoading ? (
+              <TableSkeleton rows={5} cols={6} />
+            ) : tasks.length === 0 ? (
+              <div className="px-6 py-12 text-center">
+                <p className="text-sm text-slate-400">
+                  {taskSearch || taskStatusFilter !== 'all'
+                    ? 'No micro-tasks match your search or status filter.'
+                    : 'No micro-tasks configured yet.'}
+                </p>
+                {!taskSearch && taskStatusFilter === 'all' ? (
+                  <button
+                    type="button"
+                    onClick={() => setCreateOpen(true)}
+                    className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Create First Task</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-800/80 bg-[#060913] text-xs font-medium text-slate-400">
@@ -543,6 +802,16 @@ export function TasksPage() {
                         </td>
                         <td className="px-5 py-3.5 text-right">
                           <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openEditTaskModal(task)}
+                              title="Edit task"
+                              className="inline-flex items-center gap-1 rounded border border-blue-500/35 bg-blue-500/10 px-2 py-1 text-xs font-medium text-blue-300 hover:bg-blue-500/20"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              <span>Edit</span>
+                            </button>
+
                             {task.status === 'active' ? (
                               <button
                                 type="button"
@@ -613,6 +882,14 @@ export function TasksPage() {
               </table>
             </div>
           )}
+            <Pagination
+              page={taskPage}
+              limit={taskLimit}
+              total={tasksTotal}
+              onPageChange={setTaskPage}
+              disabled={tasksLoading}
+            />
+          </div>
         </div>
       ) : (
         <div className="space-y-4">
@@ -1185,6 +1462,266 @@ export function TasksPage() {
             </button>
           </div>
         </div>
+      </Modal>
+
+      {/* Edit Micro-Task Modal */}
+      <Modal
+        open={Boolean(editTarget)}
+        title="Edit Micro-Task"
+        subtitle={editTarget?.title}
+        onClose={() => {
+          if (!editing) {
+            setEditTarget(null);
+            setEditChatIdError(null);
+            setEditCountriesError(null);
+          }
+        }}
+        busy={editing}
+      >
+        <form onSubmit={(e) => void handleUpdateTask(e)} className="space-y-4">
+          <div>
+            <label htmlFor="edit-task-title" className="mb-1 block text-xs font-medium text-slate-300">
+              Task Title
+            </label>
+            <input
+              id="edit-task-title"
+              required
+              type="text"
+              value={editForm.title}
+              onChange={(e) => setEditForm((p) => ({ ...p, title: e.target.value }))}
+              className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="edit-task-verification-mode"
+                className="mb-1 block text-xs font-medium text-slate-300"
+              >
+                Verification Mode
+              </label>
+              <select
+                id="edit-task-verification-mode"
+                value={editForm.verificationType}
+                onChange={(e) => {
+                  setEditChatIdError(null);
+                  setEditForm((p) => ({
+                    ...p,
+                    verificationType: e.target.value as TaskVerificationType,
+                  }));
+                }}
+                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
+              >
+                <option value="manual_screenshot">Manual Screenshot Review</option>
+                <option value="auto_telegram_join">Instant Telegram Bot Join Check</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="edit-task-status" className="mb-1 block text-xs font-medium text-slate-300">
+                Task Status
+              </label>
+              <select
+                id="edit-task-status"
+                value={editForm.status}
+                onChange={(e) =>
+                  setEditForm((p) => ({
+                    ...p,
+                    status: e.target.value as 'active' | 'paused' | 'completed' | 'archived',
+                  }))
+                }
+                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
+              >
+                <option value="active">Active</option>
+                <option value="paused">Paused</option>
+                <option value="completed">Completed</option>
+                <option value="archived">Archived</option>
+              </select>
+            </div>
+          </div>
+
+          {editForm.verificationType === 'auto_telegram_join' ? (
+            <div className="space-y-2 rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3.5">
+              <label
+                htmlFor="edit-task-chat-id"
+                className="block text-xs font-medium text-emerald-300"
+              >
+                Telegram Channel / Group ID
+              </label>
+              <input
+                id="edit-task-chat-id"
+                required
+                type="text"
+                value={editForm.verificationChatId}
+                onChange={(e) => {
+                  setEditForm((p) => ({ ...p, verificationChatId: e.target.value }));
+                  if (editChatIdError) setEditChatIdError(null);
+                }}
+                placeholder="@PayvoraCommunity or -1001234567890"
+                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+              />
+              {editChatIdError ? <p className="text-xs text-red-400">{editChatIdError}</p> : null}
+            </div>
+          ) : null}
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="edit-task-category" className="mb-1 block text-xs font-medium text-slate-300">
+                Category (Mini App Tab)
+              </label>
+              <select
+                id="edit-task-category"
+                required
+                value={editForm.category}
+                onChange={(e) =>
+                  setEditForm((p) => ({
+                    ...p,
+                    category: normalizeTaskCategory(e.target.value),
+                  }))
+                }
+                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
+              >
+                {TASK_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="edit-task-length" className="mb-1 block text-xs font-medium text-slate-300">
+                Est. Duration (Minutes)
+              </label>
+              <input
+                id="edit-task-length"
+                type="number"
+                min="1"
+                value={editForm.jobLength}
+                onChange={(e) => setEditForm((p) => ({ ...p, jobLength: e.target.value }))}
+                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="edit-task-reward" className="mb-1 block text-xs font-medium text-slate-300">
+                Reward (USD)
+              </label>
+              <input
+                id="edit-task-reward"
+                required
+                type="number"
+                step="0.001"
+                min="0.001"
+                value={editForm.reward}
+                onChange={(e) => setEditForm((p) => ({ ...p, reward: e.target.value }))}
+                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label htmlFor="edit-task-max" className="mb-1 block text-xs font-medium text-slate-300">
+                Max Completions
+              </label>
+              <input
+                id="edit-task-max"
+                required
+                type="number"
+                min="1"
+                value={editForm.maxCompletions}
+                onChange={(e) => setEditForm((p) => ({ ...p, maxCompletions: e.target.value }))}
+                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="edit-task-countries" className="mb-1 block text-xs font-medium text-slate-300">
+              Allowed Countries
+            </label>
+            <input
+              id="edit-task-countries"
+              type="text"
+              value={editForm.allowedCountries}
+              onChange={(e) => {
+                setEditForm((p) => ({ ...p, allowedCountries: e.target.value }));
+                if (editCountriesError) setEditCountriesError(null);
+              }}
+              placeholder="International or US, GB, CA"
+              className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+            />
+            {editCountriesError ? (
+              <p className="mt-1 text-xs text-red-400">{editCountriesError}</p>
+            ) : null}
+            <p className="mt-1 text-[11px] text-slate-400">
+              Enter <span className="font-mono text-slate-200">International</span> or
+              comma-separated 2-letter ISO codes (<span className="font-mono">US, GB, CA</span>).
+            </p>
+          </div>
+
+          <div>
+            <label htmlFor="edit-task-url" className="mb-1 block text-xs font-medium text-slate-300">
+              Target URL
+            </label>
+            <input
+              id="edit-task-url"
+              required
+              type="url"
+              value={editForm.targetUrl}
+              onChange={(e) => setEditForm((p) => ({ ...p, targetUrl: e.target.value }))}
+              className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="edit-task-desc" className="mb-1 block text-xs font-medium text-slate-300">
+              Description <span className="text-red-400">*</span>
+            </label>
+            <textarea
+              id="edit-task-desc"
+              required
+              rows={2}
+              value={editForm.description}
+              onChange={(e) => setEditForm((p) => ({ ...p, description: e.target.value }))}
+              className="w-full rounded-lg border border-slate-800 bg-[#060913] p-3 text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="edit-task-proof" className="mb-1 block text-xs font-medium text-slate-300">
+              Proof Instructions
+            </label>
+            <input
+              id="edit-task-proof"
+              type="text"
+              value={editForm.proofInstructions}
+              onChange={(e) => setEditForm((p) => ({ ...p, proofInstructions: e.target.value }))}
+              className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-3 pt-2">
+            <button
+              type="button"
+              disabled={editing}
+              onClick={() => {
+                setEditTarget(null);
+                setEditChatIdError(null);
+                setEditCountriesError(null);
+              }}
+              className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={editing}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+            >
+              {editing ? 'Saving...' : 'Save Task Changes'}
+            </button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

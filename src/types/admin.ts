@@ -56,10 +56,36 @@ export interface RecentTransaction {
   created_at: string;
 }
 
+export interface DailySeriesEntry {
+  date: string;
+  credits: number;
+  payouts: number;
+  volume: number;
+  count: number;
+}
+
 export interface GetAdminDataResponse {
   admin: AdminProfile;
   stats: DashboardStats;
   recentTransactions: RecentTransaction[];
+  dailySeries?: DailySeriesEntry[];
+}
+
+export interface PaginatedTransactionsResponse {
+  transactions: RecentTransaction[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+export interface UserDetailsResponse {
+  user: AppUser;
+  transactions: RecentTransaction[];
+  withdrawals: WithdrawalRecord[];
+  submissions: TaskSubmission[];
+  offerCompletions: OfferConversion[];
+  referrals: AppUser[];
+  referralsCount: number;
 }
 
 export interface AppUser {
@@ -363,9 +389,11 @@ export interface AppSettingItem {
 
 export interface AuditLogEntry {
   id: string;
+  actor_id?: string | null;
   admin_id?: string;
-  admin_email?: string;
-  admin_role?: string;
+  admin_email?: string | null;
+  admin_name?: string | null;
+  admin_role?: string | null;
   action: string;
   target_type?: string | null;
   target_id?: string | null;
@@ -386,7 +414,7 @@ export interface AdminTeamMember {
   email: string;
   full_name?: string | null;
   role: AdminRole;
-  status: 'active' | 'inactive' | 'suspended';
+  status: 'active' | 'suspended';
   created_at?: string;
   last_login_at?: string | null;
 }

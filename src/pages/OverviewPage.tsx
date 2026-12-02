@@ -22,6 +22,7 @@ import { adminApi } from '../lib/adminApi';
 import { hasPermission } from '../lib/rbac';
 import {
   type ActivityWindow,
+  buildActivitySeriesFromDaily,
   buildDailyActivitySeries,
   buildSmoothSvgPath,
   getTransactionBadgeMeta,
@@ -77,12 +78,14 @@ export function OverviewPage() {
     admin,
     stats,
     recentTransactions,
+    dailySeries,
     openDisputesCount,
     openSupportCount,
     loading: authLoading,
   } = useAuth();
   const canManageSupport = hasPermission(admin?.role, 'manage_support');
-  const [timeframe, setTimeframe] = useState<ActivityWindow>('7D');
+  const canViewTransactions = hasPermission(admin?.role, 'view_transactions');
+  const [timeframe, setTimeframe] = useState<ActivityWindow>('14D');
   const [offerAnalytics, setOfferAnalytics] = useState<OfferAnalytics | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(true);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
@@ -112,8 +115,11 @@ export function OverviewPage() {
   }, []);
 
   const activitySeries = useMemo(
-    () => buildDailyActivitySeries(recentTransactions, timeframe),
-    [recentTransactions, timeframe],
+    () =>
+      dailySeries && dailySeries.length > 0
+        ? buildActivitySeriesFromDaily(dailySeries, timeframe)
+        : buildDailyActivitySeries(recentTransactions, timeframe),
+    [dailySeries, recentTransactions, timeframe],
   );
 
   if (authLoading && !stats) {
@@ -297,6 +303,7 @@ export function OverviewPage() {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         <div className="lg:col-span-8">
           <PlatformActivityChart
+            dailySeries={dailySeries}
             transactions={recentTransactions}
             timeframe={timeframe}
             onTimeframeChange={setTimeframe}
@@ -530,7 +537,7 @@ export function OverviewPage() {
           </div>
 
           <Link
-            to="/withdrawals"
+            to={canViewTransactions ? '/transactions' : '/withdrawals'}
             className="inline-flex items-center gap-1 text-xs font-medium text-blue-400 transition-colors hover:text-blue-300 whitespace-nowrap"
           >
             <span>View All</span>

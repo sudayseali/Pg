@@ -17,11 +17,13 @@ import type {
   PaginatedOffersResponse,
   PaginatedSubmissionsResponse,
   PaginatedSupportMessagesResponse,
+  PaginatedTransactionsResponse,
   PaginatedUsersResponse,
   PaginatedWithdrawalsResponse,
   ProviderSyncLog,
   SupportMessage,
   SupportMessageStatus,
+  UserDetailsResponse,
 } from '../types/admin';
 
 let unauthorizedHandler: (() => void) | null = null;
@@ -136,8 +138,15 @@ export const adminApi = {
   getDashboardStats: () => callAdminApi<GetAdminDataResponse>('get_dashboard_stats'),
 
   // B. User & Wallet Management
-  getUsers: (params: { page: number; limit: number; search?: string }) =>
-    callAdminApi<PaginatedUsersResponse>('get_users', params),
+  getUsers: (params: {
+    page: number;
+    limit: number;
+    search?: string;
+    status?: 'all' | 'active' | 'suspended';
+  }) => callAdminApi<PaginatedUsersResponse>('get_users', params),
+
+  getUserDetails: (params: { userId: string }) =>
+    callAdminApi<UserDetailsResponse>('get_user_details', params),
 
   updateUserStatus: (params: {
     userId: string;
@@ -153,7 +162,16 @@ export const adminApi = {
     idempotencyKey: string;
   }) => callAdminApi<{ balance?: number; transaction?: unknown }>('adjust_user_balance', params),
 
-  // C. Withdrawals Management
+  // C. Withdrawals & Transactions Ledger
+  getTransactions: (params: {
+    page: number;
+    limit: number;
+    search?: string;
+    type?: string;
+    status?: string;
+    userId?: string;
+  }) => callAdminApi<PaginatedTransactionsResponse>('get_transactions', params),
+
   getWithdrawals: (params: {
     status: 'pending' | 'approved' | 'rejected' | 'all';
     page: number;
@@ -167,7 +185,16 @@ export const adminApi = {
     callAdminApi<{ withdrawal: unknown }>('reject_withdrawal', params),
 
   // D. Micro-Tasks & Proof Verification
-  getTasks: () => callAdminApi<{ tasks: MicroTask[] }>('get_tasks'),
+  getTasks: (params?: {
+    search?: string;
+    status?: 'all' | 'active' | 'paused' | 'completed' | 'archived';
+    page?: number;
+    limit?: number;
+  }) =>
+    callAdminApi<{ tasks: MicroTask[]; total?: number; page?: number; limit?: number }>(
+      'get_tasks',
+      params ?? {},
+    ),
 
   createTask: (params: {
     title: string;
@@ -182,6 +209,22 @@ export const adminApi = {
     verificationChatId?: string;
     allowedCountries?: string[];
   }) => callAdminApi<{ task: MicroTask }>('create_task', params),
+
+  updateTask: (params: {
+    taskId: string;
+    title?: string;
+    description?: string;
+    category?: string;
+    reward?: number;
+    maxCompletions?: number;
+    targetUrl?: string;
+    jobLength?: number | string;
+    proofInstructions?: string;
+    allowedCountries?: string[];
+    verificationType?: 'manual_screenshot' | 'auto_telegram_join';
+    verificationChatId?: string | null;
+    status?: 'active' | 'paused' | 'completed' | 'archived';
+  }) => callAdminApi<{ task: MicroTask }>('update_task', params),
 
   updateTaskStatus: (params: {
     taskId: string;
@@ -266,18 +309,31 @@ export const adminApi = {
   // G. System Settings, Audit Logs & Admin Team
   getSettings: () => callAdminApi<{ settings: AppSettingItem[] }>('get_settings'),
 
-  updateSetting: (params: { key: string; value: unknown }) =>
+  updateSetting: (params: { key: string; value: unknown; description?: string }) =>
     callAdminApi<{ setting: AppSettingItem }>('update_setting', params),
 
-  getAuditLogs: (params: { page: number; limit: number }) =>
-    callAdminApi<PaginatedAuditLogsResponse>('get_audit_logs', params),
+  getAuditLogs: (params: {
+    page: number;
+    limit: number;
+    search?: string;
+    filterAction?: string;
+    dateFrom?: string;
+    dateTo?: string;
+  }) => callAdminApi<PaginatedAuditLogsResponse>('get_audit_logs', params),
 
   getAdmins: () => callAdminApi<{ admins: AdminTeamMember[] }>('get_admins'),
+
+  createAdmin: (params: {
+    email: string;
+    fullName?: string;
+    role: string;
+    password?: string;
+  }) => callAdminApi<{ admin: AdminTeamMember; message?: string }>('create_admin', params),
 
   updateAdminRole: (params: {
     targetAdminId: string;
     role: string;
-    status: string;
+    status: 'active' | 'suspended';
   }) => callAdminApi<{ admin: AdminTeamMember }>('update_admin_role', params),
 
   // H. Support Messages Inbox

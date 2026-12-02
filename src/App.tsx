@@ -6,6 +6,7 @@ import { AppShell } from './components/layout/AppShell';
 import { LoginPage } from './pages/LoginPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { WithdrawalsPage } from './pages/WithdrawalsPage';
+import { TransactionsPage } from './pages/TransactionsPage';
 import { TasksPage } from './pages/TasksPage';
 import { OffersPage } from './pages/OffersPage';
 import { UsersPage } from './pages/UsersPage';
@@ -56,6 +57,14 @@ export default function App() {
               element={
                 <ProtectedShell>
                   <WithdrawalsPage />
+                </ProtectedShell>
+              }
+            />
+            <Route
+              path="/transactions"
+              element={
+                <ProtectedShell>
+                  <TransactionsPage />
                 </ProtectedShell>
               }
             />

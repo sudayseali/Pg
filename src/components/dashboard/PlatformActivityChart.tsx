@@ -2,14 +2,16 @@ import { useId, useMemo, useState } from 'react';
 import { BarChart3 } from 'lucide-react';
 import {
   type ActivityWindow,
+  buildActivitySeriesFromDaily,
   buildAreaSvgPath,
   buildDailyActivitySeries,
   buildSmoothSvgPath,
 } from '../../lib/activityChart';
 import { formatUsd } from '../../lib/formatters';
-import type { RecentTransaction } from '../../types/admin';
+import type { DailySeriesEntry, RecentTransaction } from '../../types/admin';
 
 interface PlatformActivityChartProps {
+  dailySeries?: DailySeriesEntry[];
   transactions: RecentTransaction[];
   timeframe: ActivityWindow;
   onTimeframeChange: (next: ActivityWindow) => void;
@@ -37,6 +39,7 @@ function formatCompactAxisUsd(value: number): string {
 }
 
 export function PlatformActivityChart({
+  dailySeries,
   transactions,
   timeframe,
   onTimeframeChange,
@@ -46,10 +49,15 @@ export function PlatformActivityChart({
   const payGradId = `pv-payouts-fill-${uid}`;
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
+  const hasBackendSeries = Array.isArray(dailySeries) && dailySeries.length > 0;
   const summary = useMemo(
-    () => buildDailyActivitySeries(transactions, timeframe),
-    [transactions, timeframe],
+    () =>
+      hasBackendSeries
+        ? buildActivitySeriesFromDaily(dailySeries!, timeframe)
+        : buildDailyActivitySeries(transactions, timeframe),
+    [hasBackendSeries, dailySeries, transactions, timeframe],
   );
+  const windowOptions: ActivityWindow[] = hasBackendSeries ? ['7D', '14D'] : ['7D', '14D', '30D', '90D'];
 
   const yCeiling = useMemo(() => {
     if (summary.maxValue <= 0) return 100;
@@ -118,7 +126,9 @@ export function PlatformActivityChart({
               Platform Activity
             </h2>
             <p className="text-xs text-slate-400">
-              Daily credits vs. payouts across recent ledger activity
+              {hasBackendSeries
+                ? '14-day daily credits vs. payouts across all platform ledger entries'
+                : 'Daily credits vs. payouts across recent ledger activity'}
             </p>
           </div>
         </div>
@@ -140,7 +150,7 @@ export function PlatformActivityChart({
             aria-label="Activity timeframe"
             className="flex items-center gap-1 rounded-lg border border-slate-800/90 bg-[#050914] p-1"
           >
-            {(['7D', '30D', '90D'] as ActivityWindow[]).map((win) => (
+            {windowOptions.map((win) => (
               <button
                 key={win}
                 type="button"
@@ -263,11 +273,11 @@ export function PlatformActivityChart({
                 />
               ) : null}
 
-              {/* Data Nodes (only render dots explicitly for 7D or hovered point for crispness) */}
+              {/* Data Nodes */}
               {summary.points.map((pt, idx) => {
                 const rc = revenueCoords[idx];
                 const pc = payoutsCoords[idx];
-                const showDots = summary.points.length <= 10 || hoveredIdx === idx;
+                const showDots = summary.points.length <= 14 || hoveredIdx === idx;
                 return (
                   <g key={pt.dateKey}>
                     {showDots ? (

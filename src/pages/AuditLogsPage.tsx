@@ -1,14 +1,32 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, Search, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { adminApi } from '../lib/adminApi';
-import { hasPermission } from '../lib/rbac';
+import { hasPermission, ROLE_LABELS } from '../lib/rbac';
 import { formatDateTime } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
 import { Pagination } from '../components/ui/Pagination';
 import { TableSkeleton } from '../components/ui/Skeletons';
-import type { AuditLogEntry } from '../types/admin';
+import type { AdminRole, AuditLogEntry } from '../types/admin';
+
+const COMMON_AUDIT_ACTIONS = [
+  'approve_withdrawal',
+  'reject_withdrawal',
+  'adjust_user_balance',
+  'update_user_status',
+  'create_task',
+  'update_task',
+  'update_task_status',
+  'delete_task',
+  'review_submission',
+  'reply_support_message',
+  'delete_support_message',
+  'update_setting',
+  'update_anti_fraud_config',
+  'create_admin',
+  'update_admin_role',
+];
 
 export function AuditLogsPage() {
   const { admin } = useAuth();
@@ -22,11 +40,25 @@ export function AuditLogsPage() {
   const [loading, setLoading] = useState(true);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
 
+  // Filters
+  const [searchInput, setSearchInput] = useState('');
+  const [activeSearch, setActiveSearch] = useState('');
+  const [filterAction, setFilterAction] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+
   const loadLogs = useCallback(async () => {
     if (!permitted) return;
     setLoading(true);
     try {
-      const res = await adminApi.getAuditLogs({ page, limit });
+      const res = await adminApi.getAuditLogs({
+        page,
+        limit,
+        search: activeSearch.trim() || undefined,
+        filterAction: filterAction.trim() || undefined,
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
+      });
       setLogs(res.logs ?? []);
       setTotal(res.total ?? 0);
     } catch (err) {
@@ -38,7 +70,7 @@ export function AuditLogsPage() {
     } finally {
       setLoading(false);
     }
-  }, [permitted, page, pushToast]);
+  }, [permitted, page, activeSearch, filterAction, dateFrom, dateTo, pushToast]);
 
   useEffect(() => {
     void loadLogs();
@@ -52,6 +84,23 @@ export function AuditLogsPage() {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   }
 
+  function handleFilterSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setPage(1);
+    setActiveSearch(searchInput.trim());
+  }
+
+  function handleResetFilters() {
+    setSearchInput('');
+    setActiveSearch('');
+    setFilterAction('');
+    setDateFrom('');
+    setDateTo('');
+    setPage(1);
+  }
+
+  const hasFilters = Boolean(activeSearch || filterAction || dateFrom || dateTo);
+
   return (
     <div className="space-y-6">
       <div>
@@ -61,12 +110,115 @@ export function AuditLogsPage() {
         </p>
       </div>
 
+      {/* Filters Toolbar */}
+      <form
+        onSubmit={handleFilterSubmit}
+        className="fintech-card flex flex-wrap items-end gap-3 rounded-xl p-3.5"
+      >
+        <div className="min-w-[200px] flex-1">
+          <label htmlFor="audit-search" className="mb-1 block text-[11px] font-medium text-slate-400">
+            Search
+          </label>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              id="audit-search"
+              type="search"
+              value={searchInput}
+              onChange={(e) => {
+                const next = e.target.value;
+                setSearchInput(next);
+                if (!next.trim() && activeSearch) {
+                  setActiveSearch('');
+                  setPage(1);
+                }
+              }}
+              placeholder="Admin email, target ID, details..."
+              className="h-9 w-full rounded-lg border border-slate-800 bg-[#060913] pl-8 pr-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div className="w-48">
+          <label htmlFor="audit-action" className="mb-1 block text-[11px] font-medium text-slate-400">
+            Action Filter
+          </label>
+          <input
+            id="audit-action"
+            type="text"
+            list="audit-action-options"
+            value={filterAction}
+            onChange={(e) => {
+              setFilterAction(e.target.value);
+              setPage(1);
+            }}
+            placeholder="All actions"
+            className="h-9 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+          />
+          <datalist id="audit-action-options">
+            {COMMON_AUDIT_ACTIONS.map((act) => (
+              <option key={act} value={act} />
+            ))}
+          </datalist>
+        </div>
+
+        <div>
+          <label htmlFor="audit-from" className="mb-1 block text-[11px] font-medium text-slate-400">
+            From Date
+          </label>
+          <input
+            id="audit-from"
+            type="date"
+            value={dateFrom}
+            onChange={(e) => {
+              setDateFrom(e.target.value);
+              setPage(1);
+            }}
+            className="h-9 rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="audit-to" className="mb-1 block text-[11px] font-medium text-slate-400">
+            To Date
+          </label>
+          <input
+            id="audit-to"
+            type="date"
+            value={dateTo}
+            onChange={(e) => {
+              setDateTo(e.target.value);
+              setPage(1);
+            }}
+            className="h-9 rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
+          />
+        </div>
+
+        <button
+          type="submit"
+          className="h-9 rounded-lg bg-blue-600 px-3.5 text-xs font-semibold text-white hover:bg-blue-500"
+        >
+          Filter
+        </button>
+
+        {hasFilters ? (
+          <button
+            type="button"
+            onClick={handleResetFilters}
+            className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-700 px-3 text-xs text-slate-300 hover:bg-slate-800"
+          >
+            <X className="h-3.5 w-3.5" />
+            <span>Reset</span>
+          </button>
+        ) : null}
+      </form>
+
       <div className="fintech-card overflow-hidden rounded-xl">
         {loading ? (
           <TableSkeleton rows={8} cols={5} />
         ) : logs.length === 0 ? (
           <div className="px-6 py-12 text-center text-sm text-slate-400">
-            No audit log entries recorded yet.
+            No audit log entries match your filters.
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -75,7 +227,7 @@ export function AuditLogsPage() {
                 <tr>
                   <th className="w-10 px-4 py-3" />
                   <th className="px-4 py-3">Action</th>
-                  <th className="px-4 py-3">Administrator</th>
+                  <th className="px-4 py-3">Actor</th>
                   <th className="px-4 py-3">Target</th>
                   <th className="px-4 py-3 text-right">Timestamp</th>
                 </tr>
@@ -83,6 +235,16 @@ export function AuditLogsPage() {
               <tbody className="divide-y divide-slate-800/60">
                 {logs.map((log) => {
                   const expanded = Boolean(expandedIds[log.id]);
+                  const actorPrimary =
+                    log.admin_name ||
+                    log.admin_email ||
+                    log.admin_id ||
+                    log.actor_id ||
+                    'System';
+                  const roleLabel = log.admin_role
+                    ? ROLE_LABELS[log.admin_role as AdminRole] ?? log.admin_role
+                    : null;
+
                   return (
                     <React.Fragment key={log.id}>
                       <tr className="hover:bg-slate-800/30">
@@ -104,9 +266,18 @@ export function AuditLogsPage() {
                         <td className="px-4 py-3 font-mono text-xs font-semibold text-blue-300">
                           {log.action}
                         </td>
-                        <td className="px-4 py-3 text-xs text-slate-200">
-                          {log.admin_email || log.admin_id || 'System'}
-                          {log.admin_role ? ` · ${log.admin_role}` : ''}
+                        <td className="px-4 py-3 text-xs">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-medium text-slate-100">{actorPrimary}</span>
+                            {roleLabel ? (
+                              <span className="rounded border border-slate-700/80 bg-[#060913] px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
+                                {roleLabel}
+                              </span>
+                            ) : null}
+                          </div>
+                          {log.admin_email && log.admin_name ? (
+                            <p className="mt-0.5 text-[11px] text-slate-400">{log.admin_email}</p>
+                          ) : null}
                         </td>
                         <td className="px-4 py-3 font-mono text-xs text-slate-300">
                           {log.target_type || '—'}

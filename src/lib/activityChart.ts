@@ -1,6 +1,6 @@
-import type { RecentTransaction } from '../types/admin';
+import type { DailySeriesEntry, RecentTransaction } from '../types/admin';
 
-export type ActivityWindow = '7D' | '30D' | '90D';
+export type ActivityWindow = '7D' | '14D' | '30D' | '90D';
 
 export interface DailyActivityPoint {
   dateKey: string;
@@ -31,6 +31,7 @@ export interface TransactionTypeMeta {
 
 const WINDOW_DAYS: Record<ActivityWindow, number> = {
   '7D': 7,
+  '14D': 14,
   '30D': 30,
   '90D': 90,
 };
@@ -140,6 +141,53 @@ export function buildDailyActivitySeries(
     if (pt.revenue > maxValue) maxValue = pt.revenue;
     if (pt.payouts > maxValue) maxValue = pt.payouts;
   }
+
+  return {
+    points,
+    totalRevenue,
+    totalPayouts,
+    maxValue,
+    hasAnyActivity,
+  };
+}
+
+export function buildActivitySeriesFromDaily(
+  dailySeries: DailySeriesEntry[],
+  window: ActivityWindow = '14D',
+): ActivitySeriesSummary {
+  const sorted = [...dailySeries].sort((a, b) => a.date.localeCompare(b.date));
+  const limit = WINDOW_DAYS[window] ?? 14;
+  const sliced = sorted.length > limit ? sorted.slice(sorted.length - limit) : sorted;
+
+  let totalRevenue = 0;
+  let totalPayouts = 0;
+  let maxValue = 0;
+  let hasAnyActivity = false;
+
+  const points: DailyActivityPoint[] = sliced.map((entry) => {
+    const parsed = new Date(`${entry.date.slice(0, 10)}T00:00:00Z`);
+    const label = Number.isNaN(parsed.getTime()) ? entry.date : formatShortDate(parsed);
+    const revenue = Number((Number(entry.credits) || 0).toFixed(4));
+    const payouts = Number((Number(entry.payouts) || 0).toFixed(4));
+    const txCount = Number(entry.count) || 0;
+
+    if (revenue > 0 || payouts > 0 || txCount > 0 || (Number(entry.volume) || 0) > 0) {
+      hasAnyActivity = true;
+    }
+    if (revenue > maxValue) maxValue = revenue;
+    if (payouts > maxValue) maxValue = payouts;
+
+    totalRevenue = Number((totalRevenue + revenue).toFixed(4));
+    totalPayouts = Number((totalPayouts + payouts).toFixed(4));
+
+    return {
+      dateKey: entry.date,
+      label,
+      revenue,
+      payouts,
+      txCount,
+    };
+  });
 
   return {
     points,

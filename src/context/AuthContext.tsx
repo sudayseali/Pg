@@ -4,7 +4,12 @@ import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { adminApi, registerUnauthorizedHandler } from '../lib/adminApi';
 import { isRejectedTelegramEmail, StructuredApiError } from '../lib/formatters';
 import { hasPermission } from '../lib/rbac';
-import type { AdminProfile, DashboardStats, RecentTransaction } from '../types/admin';
+import type {
+  AdminProfile,
+  DailySeriesEntry,
+  DashboardStats,
+  RecentTransaction,
+} from '../types/admin';
 
 export interface AuthErrorState {
   code: string;
@@ -15,6 +20,7 @@ interface AuthContextValue {
   admin: AdminProfile | null;
   stats: DashboardStats | null;
   recentTransactions: RecentTransaction[];
+  dailySeries: DailySeriesEntry[];
   openDisputesCount: number;
   openSupportCount: number;
   setOpenSupportCount: (count: number) => void;
@@ -34,6 +40,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [admin, setAdmin] = useState<AdminProfile | null>(null);
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [recentTransactions, setRecentTransactions] = useState<RecentTransaction[]>([]);
+  const [dailySeries, setDailySeries] = useState<DailySeriesEntry[]>([]);
   const [openDisputesCount, setOpenDisputesCount] = useState<number>(0);
   const [openSupportCount, setOpenSupportCount] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
@@ -44,6 +51,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAdmin(null);
     setStats(null);
     setRecentTransactions([]);
+    setDailySeries([]);
     setOpenDisputesCount(0);
     setOpenSupportCount(0);
     void supabase.auth.signOut();
@@ -61,36 +69,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAdmin(data.admin);
       setStats(data.stats);
       setRecentTransactions(data.recentTransactions ?? []);
-
-      if (typeof data.stats?.openDisputes === 'number') {
-        setOpenDisputesCount(data.stats.openDisputes);
-      } else {
-        try {
-          const analyticsRes = await adminApi.getOfferAnalytics();
-          setOpenDisputesCount(analyticsRes.analytics?.openDisputes ?? 0);
-        } catch {
-          // Optional secondary badge count; ignore if analytics fails
-        }
-      }
-
-      if (hasPermission(data.admin?.role, 'manage_support')) {
-        if (typeof data.stats?.openSupportMessages === 'number') {
-          setOpenSupportCount(data.stats.openSupportMessages);
-        } else {
-          try {
-            const supportRes = await adminApi.getSupportMessages({
-              status: 'all',
-              page: 1,
-              limit: 1,
-            });
-            setOpenSupportCount(supportRes.openCount ?? 0);
-          } catch {
-            // Optional secondary badge count; ignore if support fetch fails
-          }
-        }
-      } else {
-        setOpenSupportCount(0);
-      }
+      setDailySeries(data.dailySeries ?? []);
+      setOpenDisputesCount(data.stats?.openDisputes ?? 0);
+      setOpenSupportCount(
+        hasPermission(data.admin?.role, 'manage_support')
+          ? (data.stats?.openSupportMessages ?? 0)
+          : 0,
+      );
       return true;
     } catch (err) {
       if (err instanceof StructuredApiError) {
@@ -99,6 +84,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setAdmin(null);
           setStats(null);
           setRecentTransactions([]);
+          setDailySeries([]);
           await supabase.auth.signOut();
           return false;
         }
@@ -147,6 +133,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setAdmin(null);
         setStats(null);
         setRecentTransactions([]);
+        setDailySeries([]);
         setOpenDisputesCount(0);
         setOpenSupportCount(0);
       }
@@ -220,6 +207,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAdmin(null);
     setStats(null);
     setRecentTransactions([]);
+    setDailySeries([]);
     setOpenDisputesCount(0);
     setOpenSupportCount(0);
     setAuthError(null);
@@ -238,6 +226,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         admin,
         stats,
         recentTransactions,
+        dailySeries,
         openDisputesCount,
         openSupportCount,
         setOpenSupportCount,

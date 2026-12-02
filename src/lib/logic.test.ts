@@ -54,6 +54,13 @@ test('RBAC: route guards block unauthorized roles', () => {
   assert.equal(canAccessRoute('support', '/support'), true);
   assert.equal(canAccessRoute('finance', '/support'), false);
   assert.equal(canAccessRoute('finance_admin', '/support'), false);
+
+  assert.equal(canAccessRoute('super_admin', '/transactions'), true);
+  assert.equal(canAccessRoute('admin', '/transactions'), true);
+  assert.equal(canAccessRoute('finance', '/transactions'), true);
+  assert.equal(canAccessRoute('finance_admin', '/transactions'), true);
+  assert.equal(canAccessRoute('moderator', '/transactions'), false);
+  assert.equal(canAccessRoute('support', '/transactions'), false);
 });
 
 test('RBAC: prevents self-demotion and self-suspension for super_admin', () => {
@@ -187,6 +194,7 @@ test('Job length parser and auto_telegram_join proof parser extract structured m
 });
 
 import {
+  buildActivitySeriesFromDaily,
   buildDailyActivitySeries,
   buildSmoothSvgPath,
   getTransactionBadgeMeta,
@@ -303,6 +311,22 @@ test('Task category normalization and Allowed Countries geo parser match Mini Ap
   });
   assert.equal(parseAllowedCountriesInput('USA, GB').valid, false);
   assert.equal(parseAllowedCountriesInput('International, US').valid, false);
+});
+
+test('buildActivitySeriesFromDaily maps backend 14-day dailySeries directly with 4-decimal precision', () => {
+  const series = buildActivitySeriesFromDaily(
+    [
+      { date: '2026-12-01', credits: 12.3456, payouts: 4.5, volume: 16.8456, count: 5 },
+      { date: '2026-11-30', credits: 0.001, payouts: 1.005, volume: 1.006, count: 2 },
+    ],
+    '14D',
+  );
+  assert.equal(series.points.length, 2);
+  assert.equal(series.points[0].dateKey, '2026-11-30');
+  assert.equal(series.points[1].dateKey, '2026-12-01');
+  assert.equal(series.totalRevenue, 12.3466);
+  assert.equal(series.totalPayouts, 5.505);
+  assert.equal(series.hasAnyActivity, true);
 });
 
 

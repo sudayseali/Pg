@@ -1,13 +1,78 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Save } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Code2, Plus, Save, Sliders } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { adminApi } from '../lib/adminApi';
 import { hasPermission } from '../lib/rbac';
 import { formatDateTime } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
+import { Modal } from '../components/ui/Modal';
 import { TableSkeleton } from '../components/ui/Skeletons';
 import type { AppSettingItem } from '../types/admin';
+
+const STRUCTURED_SETTING_KEYS = new Set([
+  'payout_config',
+  'referral_config',
+  'daily_checkin_config',
+  'maintenance_mode',
+  'anti_fraud_config',
+]);
+
+const PAYOUT_METHODS = [
+  { key: 'usdt', label: 'USDT (TRC20)' },
+  { key: 'usdt_bep20', label: 'USDT (BEP20)' },
+  { key: 'trx', label: 'TRX (TRON)' },
+] as const;
+
+function asPlainObject(value: unknown): Record<string, unknown> {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return { ...(value as Record<string, unknown>) };
+  }
+  return {};
+}
+
+function serializeSettingDraft(value: unknown): string {
+  if (typeof value === 'string') {
+    return value;
+  }
+  return JSON.stringify(value, null, 2);
+}
+
+function parseFlexibleSettingValue(raw: string, originalValue?: unknown): {
+  valid: boolean;
+  value?: unknown;
+  error?: string;
+} {
+  const trimmed = raw.trim();
+
+  // Try parsing JSON first for objects, arrays, booleans, numbers, null, or quoted strings
+  if (
+    trimmed === 'true' ||
+    trimmed === 'false' ||
+    trimmed === 'null' ||
+    trimmed.startsWith('{') ||
+    trimmed.startsWith('[') ||
+    trimmed.startsWith('"') ||
+    /^-?\d+(\.\d+)?$/.test(trimmed)
+  ) {
+    try {
+      return { valid: true, value: JSON.parse(trimmed) };
+    } catch {
+      return { valid: false, error: 'Invalid JSON syntax.' };
+    }
+  }
+
+  // If original value was non-string (object/array/boolean/number) and input isn't valid JSON, reject
+  if (originalValue !== undefined && typeof originalValue !== 'string') {
+    try {
+      return { valid: true, value: JSON.parse(trimmed) };
+    } catch {
+      return { valid: false, error: 'This setting expects a valid JSON value.' };
+    }
+  }
+
+  return { valid: true, value: raw };
+}
 
 export function SettingsPage() {
   const { admin } = useAuth();
@@ -15,9 +80,22 @@ export function SettingsPage() {
 
   const permitted = hasPermission(admin?.role, 'manage_settings');
   const [settings, setSettings] = useState<AppSettingItem[]>([]);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [rawDrafts, setRawDrafts] = useState<Record<string, string>>({});
+  const [structuredDrafts, setStructuredDrafts] = useState<Record<string, Record<string, unknown>>>(
+    {},
+  );
+  const [descriptions, setDescriptions] = useState<Record<string, string>>({});
+  const [rawModeKeys, setRawModeKeys] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [savingKey, setSavingKey] = useState<string | null>(null);
+
+  // Create Setting Modal
+  const [createOpen, setCreateOpen] = useState(false);
+  const [newKey, setNewKey] = useState('');
+  const [newDescription, setNewDescription] = useState('');
+  const [newValueRaw, setNewValueRaw] = useState('{\n  \n}');
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
 
   const loadSettings = useCallback(async () => {
     if (!permitted) return;
@@ -26,12 +104,21 @@ export function SettingsPage() {
       const res = await adminApi.getSettings();
       const list = res.settings ?? [];
       setSettings(list);
-      const initialDrafts: Record<string, string> = {};
+
+      const initialRaw: Record<string, string> = {};
+      const initialStructured: Record<string, Record<string, unknown>> = {};
+      const initialDesc: Record<string, string> = {};
+
       for (const s of list) {
-        initialDrafts[s.key] =
-          typeof s.value === 'string' ? s.value : JSON.stringify(s.value, null, 2);
+        initialRaw[s.key] = serializeSettingDraft(s.value);
+        initialDesc[s.key] = s.description ?? '';
+        if (STRUCTURED_SETTING_KEYS.has(s.key)) {
+          initialStructured[s.key] = asPlainObject(s.value);
+        }
       }
-      setDrafts(initialDrafts);
+      setRawDrafts(initialRaw);
+      setStructuredDrafts(initialStructured);
+      setDescriptions(initialDesc);
     } catch (err) {
       pushToast({
         variant: 'error',
@@ -51,26 +138,68 @@ export function SettingsPage() {
     return <AccessDenied role={admin?.role} required="System Settings" />;
   }
 
+  function updateStructuredField(key: string, field: string, value: unknown) {
+    setStructuredDrafts((prev) => {
+      const nextObj = { ...(prev[key] ?? {}), [field]: value };
+      setRawDrafts((rawPrev) => ({
+        ...rawPrev,
+        [key]: JSON.stringify(nextObj, null, 2),
+      }));
+      return { ...prev, [key]: nextObj };
+    });
+  }
+
+  function toggleRawMode(item: AppSettingItem) {
+    const isCurrentlyRaw = Boolean(rawModeKeys[item.key]);
+    if (isCurrentlyRaw) {
+      // Switching Raw -> Structured: sync parsed JSON if valid
+      const parsed = parseFlexibleSettingValue(rawDrafts[item.key] ?? '', item.value);
+      if (parsed.valid && parsed.value && typeof parsed.value === 'object' && !Array.isArray(parsed.value)) {
+        setStructuredDrafts((prev) => ({
+          ...prev,
+          [item.key]: parsed.value as Record<string, unknown>,
+        }));
+      }
+    } else {
+      // Switching Structured -> Raw: format structured object into JSON draft
+      const obj = structuredDrafts[item.key] ?? asPlainObject(item.value);
+      setRawDrafts((prev) => ({
+        ...prev,
+        [item.key]: JSON.stringify(obj, null, 2),
+      }));
+    }
+    setRawModeKeys((prev) => ({ ...prev, [item.key]: !isCurrentlyRaw }));
+  }
+
   async function handleSaveSetting(item: AppSettingItem) {
     if (savingKey) return;
-    const raw = drafts[item.key] ?? '';
-    let parsedValue: unknown = raw;
-    if (typeof item.value !== 'string') {
-      try {
-        parsedValue = JSON.parse(raw);
-      } catch {
+    const isStructured = STRUCTURED_SETTING_KEYS.has(item.key) && !rawModeKeys[item.key];
+
+    let valueToSave: unknown;
+    if (isStructured) {
+      valueToSave = structuredDrafts[item.key] ?? asPlainObject(item.value);
+    } else {
+      const parsed = parseFlexibleSettingValue(rawDrafts[item.key] ?? '', item.value);
+      if (!parsed.valid) {
         pushToast({
           variant: 'error',
           title: 'Invalid JSON value',
-          description: `Setting "${item.key}" requires valid JSON.`,
+          description: parsed.error || `Setting "${item.key}" requires valid JSON.`,
         });
         return;
       }
+      valueToSave = parsed.value;
     }
+
+    const nextDesc = (descriptions[item.key] ?? '').trim();
 
     setSavingKey(item.key);
     try {
-      await adminApi.updateSetting({ key: item.key, value: parsedValue });
+      await adminApi.updateSetting({
+        key: item.key,
+        value: valueToSave,
+        description: nextDesc || undefined,
+      });
       pushToast({
         variant: 'success',
         title: 'Setting saved',
@@ -88,13 +217,360 @@ export function SettingsPage() {
     }
   }
 
+  async function handleCreateSetting(e: React.FormEvent) {
+    e.preventDefault();
+    if (creating) return;
+    setCreateError(null);
+
+    const trimmedKey = newKey.trim();
+    if (!trimmedKey || !/^[a-zA-Z0-9_.-]+$/.test(trimmedKey)) {
+      setCreateError('Setting key must use alphanumeric characters, underscores, dots, or hyphens.');
+      return;
+    }
+
+    const parsed = parseFlexibleSettingValue(newValueRaw);
+    if (!parsed.valid) {
+      setCreateError(parsed.error ?? 'Enter valid JSON or primitive value.');
+      return;
+    }
+
+    setCreating(true);
+    try {
+      await adminApi.updateSetting({
+        key: trimmedKey,
+        value: parsed.value,
+        description: newDescription.trim() || undefined,
+      });
+      pushToast({
+        variant: 'success',
+        title: 'Setting created',
+        description: trimmedKey,
+      });
+      setCreateOpen(false);
+      setNewKey('');
+      setNewDescription('');
+      setNewValueRaw('{\n  \n}');
+      await loadSettings();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to create setting.';
+      setCreateError(message);
+      pushToast({
+        variant: 'error',
+        title: 'Create setting failed',
+        description: message,
+      });
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  function renderStructuredEditor(item: AppSettingItem) {
+    const obj = structuredDrafts[item.key] ?? asPlainObject(item.value);
+
+    if (item.key === 'payout_config') {
+      const methods = Array.isArray(obj.supported_methods)
+        ? (obj.supported_methods as string[])
+        : [];
+      const toggleMethod = (m: string) => {
+        const exists = methods.includes(m);
+        const next = exists ? methods.filter((x) => x !== m) : [...methods, m];
+        updateStructuredField(item.key, 'supported_methods', next);
+      };
+      return (
+        <div className="space-y-3 rounded-lg border border-slate-800 bg-[#060913] p-4 text-xs">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="set-min-withdrawal"
+                className="mb-1 block font-medium text-slate-300"
+              >
+                Min Withdrawal (USD)
+              </label>
+              <input
+                id="set-min-withdrawal"
+                type="number"
+                min="0.01"
+                step="0.01"
+                value={Number(obj.min_withdrawal ?? 0)}
+                onChange={(e) =>
+                  updateStructuredField(
+                    item.key,
+                    'min_withdrawal',
+                    Number.parseFloat(e.target.value) || 0,
+                  )
+                }
+                className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+              />
+            </div>
+            <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-800 bg-[#0B1120] px-3 py-2">
+              <span className="font-medium text-slate-200">Withdrawals Enabled</span>
+              <input
+                type="checkbox"
+                checked={Boolean(obj.withdrawals_enabled)}
+                onChange={(e) =>
+                  updateStructuredField(item.key, 'withdrawals_enabled', e.target.checked)
+                }
+                className="h-4 w-4 accent-blue-600"
+              />
+            </label>
+          </div>
+
+          <div>
+            <p className="mb-2 font-medium text-slate-300">Supported Methods</p>
+            <div className="flex flex-wrap gap-2">
+              {PAYOUT_METHODS.map((pm) => {
+                const active = methods.includes(pm.key);
+                return (
+                  <label
+                    key={pm.key}
+                    className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 transition-colors ${
+                      active
+                        ? 'border-blue-500/40 bg-blue-500/10 text-blue-200'
+                        : 'border-slate-800 bg-[#0B1120] text-slate-400'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={active}
+                      onChange={() => toggleMethod(pm.key)}
+                      className="h-3.5 w-3.5 accent-blue-600"
+                    />
+                    <span className="font-mono text-[11px]">{pm.label}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (item.key === 'referral_config') {
+      return (
+        <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-800 bg-[#060913] p-4 text-xs sm:grid-cols-2">
+          <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-800 bg-[#0B1120] px-3 py-2">
+            <span className="font-medium text-slate-200">Referral Program Active</span>
+            <input
+              type="checkbox"
+              checked={Boolean(obj.active)}
+              onChange={(e) => updateStructuredField(item.key, 'active', e.target.checked)}
+              className="h-4 w-4 accent-blue-600"
+            />
+          </label>
+          <div>
+            <label
+              htmlFor="set-ref-comm"
+              className="mb-1 block font-medium text-slate-300"
+            >
+              Commission Percent (%)
+            </label>
+            <input
+              id="set-ref-comm"
+              type="number"
+              min="0"
+              max="100"
+              step="0.5"
+              value={Number(obj.commission_percent ?? 0)}
+              onChange={(e) =>
+                updateStructuredField(
+                  item.key,
+                  'commission_percent',
+                  Number.parseFloat(e.target.value) || 0,
+                )
+              }
+              className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+            />
+          </div>
+        </div>
+      );
+    }
+
+    if (item.key === 'daily_checkin_config') {
+      return (
+        <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-800 bg-[#060913] p-4 text-xs sm:grid-cols-3">
+          <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-800 bg-[#0B1120] px-3 py-2">
+            <span className="font-medium text-slate-200">Check-In Enabled</span>
+            <input
+              type="checkbox"
+              checked={Boolean(obj.enabled)}
+              onChange={(e) => updateStructuredField(item.key, 'enabled', e.target.checked)}
+              className="h-4 w-4 accent-blue-600"
+            />
+          </label>
+          <div>
+            <label htmlFor="set-checkin-usd" className="mb-1 block font-medium text-slate-300">
+              Reward (USD)
+            </label>
+            <input
+              id="set-checkin-usd"
+              type="number"
+              min="0"
+              step="0.001"
+              value={Number(obj.reward_usd ?? 0)}
+              onChange={(e) =>
+                updateStructuredField(
+                  item.key,
+                  'reward_usd',
+                  Number.parseFloat(e.target.value) || 0,
+                )
+              }
+              className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+            />
+          </div>
+          <div>
+            <label htmlFor="set-checkin-pts" className="mb-1 block font-medium text-slate-300">
+              Points
+            </label>
+            <input
+              id="set-checkin-pts"
+              type="number"
+              min="0"
+              step="1"
+              value={Number(obj.points ?? 0)}
+              onChange={(e) =>
+                updateStructuredField(
+                  item.key,
+                  'points',
+                  Number.parseInt(e.target.value, 10) || 0,
+                )
+              }
+              className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+            />
+          </div>
+        </div>
+      );
+    }
+
+    if (item.key === 'maintenance_mode') {
+      return (
+        <div className="space-y-3 rounded-lg border border-slate-800 bg-[#060913] p-4 text-xs">
+          <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-800 bg-[#0B1120] px-3 py-2">
+            <span className="font-medium text-slate-200">Maintenance Mode Enabled</span>
+            <input
+              type="checkbox"
+              checked={Boolean(obj.enabled)}
+              onChange={(e) => updateStructuredField(item.key, 'enabled', e.target.checked)}
+              className="h-4 w-4 accent-amber-500"
+            />
+          </label>
+          <div>
+            <label htmlFor="set-maint-msg" className="mb-1 block font-medium text-slate-300">
+              Maintenance Banner Message
+            </label>
+            <textarea
+              id="set-maint-msg"
+              rows={2}
+              value={String(obj.message ?? '')}
+              onChange={(e) => updateStructuredField(item.key, 'message', e.target.value)}
+              placeholder="Payvora is undergoing scheduled maintenance..."
+              className="w-full rounded-lg border border-slate-800 bg-[#0B1120] p-2.5 text-xs text-slate-100"
+            />
+          </div>
+        </div>
+      );
+    }
+
+    if (item.key === 'anti_fraud_config') {
+      const boolFlags: { field: string; label: string }[] = [
+        { field: 'vpn_detection_enabled', label: 'VPN Detection Enabled' },
+        { field: 'block_vpn_on_offers', label: 'Block VPN on Offers' },
+        { field: 'block_vpn_on_tasks', label: 'Block VPN on Tasks' },
+        { field: 'block_vpn_on_checkin', label: 'Block VPN on Check-In' },
+        { field: 'block_vpn_on_withdraw', label: 'Block VPN on Withdraw' },
+        { field: 'block_vpn_on_auth', label: 'Block VPN on Auth' },
+        { field: 'block_hosting_ips', label: 'Block Hosting / Cloud ASNs' },
+        { field: 'strict_fail_closed', label: 'Strict Fail-Closed Mode' },
+      ];
+      return (
+        <div className="space-y-3 rounded-lg border border-slate-800 bg-[#060913] p-4 text-xs">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="set-af-maxwd" className="mb-1 block font-medium text-slate-300">
+                Max Daily Withdrawals
+              </label>
+              <input
+                id="set-af-maxwd"
+                type="number"
+                min="1"
+                max="100"
+                value={Number(obj.max_daily_withdrawals ?? 3)}
+                onChange={(e) =>
+                  updateStructuredField(
+                    item.key,
+                    'max_daily_withdrawals',
+                    Number.parseInt(e.target.value, 10) || 1,
+                  )
+                }
+                className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+              />
+            </div>
+            <div>
+              <label htmlFor="set-af-risk" className="mb-1 block font-medium text-slate-300">
+                VPN Risk Threshold (20–100)
+              </label>
+              <input
+                id="set-af-risk"
+                type="number"
+                min="20"
+                max="100"
+                value={Number(obj.vpn_risk_threshold ?? 65)}
+                onChange={(e) =>
+                  updateStructuredField(
+                    item.key,
+                    'vpn_risk_threshold',
+                    Number.parseInt(e.target.value, 10) || 65,
+                  )
+                }
+                className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {boolFlags.map((bf) => (
+              <label
+                key={bf.field}
+                className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-800 bg-[#0B1120] px-3 py-2"
+              >
+                <span className="text-slate-200">{bf.label}</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(obj[bf.field])}
+                  onChange={(e) => updateStructuredField(item.key, bf.field, e.target.checked)}
+                  className="h-4 w-4 accent-blue-600"
+                />
+              </label>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    return null;
+  }
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-100">System Settings</h1>
-        <p className="mt-1 text-sm text-slate-400">
-          Inspect and update runtime keys in <span className="font-mono">app_settings</span>.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-100">System Settings</h1>
+          <p className="mt-1 text-sm text-slate-400">
+            Configure runtime keys in <span className="font-mono">app_settings</span> using
+            structured controls or raw JSON/primitive values.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setCreateError(null);
+            setCreateOpen(true);
+          }}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-500 whitespace-nowrap"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          <span>Add Setting Key</span>
+        </button>
       </div>
 
       <div className="fintech-card overflow-hidden rounded-xl">
@@ -107,31 +583,66 @@ export function SettingsPage() {
         ) : (
           <div className="divide-y divide-slate-800/70">
             {settings.map((item) => {
-              const isMultiline = (drafts[item.key] ?? '').includes('\n') || typeof item.value === 'object';
+              const supportsStructured = STRUCTURED_SETTING_KEYS.has(item.key);
+              const isRawMode = !supportsStructured || Boolean(rawModeKeys[item.key]);
+              const isMultiline =
+                (rawDrafts[item.key] ?? '').includes('\n') || typeof item.value === 'object';
+
               return (
                 <div
                   key={item.key}
                   className="grid grid-cols-1 gap-4 p-5 lg:grid-cols-12 lg:items-start"
                 >
-                  <div className="lg:col-span-4">
-                    <p className="font-mono text-sm font-semibold text-slate-100">{item.key}</p>
-                    {item.description ? (
-                      <p className="mt-1 text-xs text-slate-400">{item.description}</p>
-                    ) : null}
+                  <div className="space-y-2 lg:col-span-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-mono text-sm font-semibold text-slate-100">{item.key}</p>
+                      {supportsStructured ? (
+                        <button
+                          type="button"
+                          onClick={() => toggleRawMode(item)}
+                          className="inline-flex items-center gap-1 rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+                        >
+                          {isRawMode ? (
+                            <>
+                              <Sliders className="h-3 w-3" />
+                              <span>Friendly UI</span>
+                            </>
+                          ) : (
+                            <>
+                              <Code2 className="h-3 w-3" />
+                              <span>Raw JSON</span>
+                            </>
+                          )}
+                        </button>
+                      ) : null}
+                    </div>
+                    <input
+                      type="text"
+                      aria-label={`Description for ${item.key}`}
+                      value={descriptions[item.key] ?? ''}
+                      onChange={(e) =>
+                        setDescriptions((prev) => ({ ...prev, [item.key]: e.target.value }))
+                      }
+                      placeholder="Setting description (optional)"
+                      className="h-8 w-full rounded border border-slate-800/80 bg-[#060913] px-2.5 text-xs text-slate-300 placeholder:text-slate-600 focus:border-blue-500 focus:outline-none"
+                    />
                     {item.updated_at ? (
-                      <p className="mt-1 font-mono text-[11px] text-slate-500">
+                      <p className="font-mono text-[11px] text-slate-500">
                         Updated {formatDateTime(item.updated_at)}
                       </p>
                     ) : null}
                   </div>
+
                   <div className="lg:col-span-6">
-                    {isMultiline ? (
+                    {!isRawMode ? (
+                      renderStructuredEditor(item)
+                    ) : isMultiline ? (
                       <textarea
-                        rows={4}
+                        rows={5}
                         aria-label={`Value for ${item.key}`}
-                        value={drafts[item.key] ?? ''}
+                        value={rawDrafts[item.key] ?? ''}
                         onChange={(e) =>
-                          setDrafts((prev) => ({ ...prev, [item.key]: e.target.value }))
+                          setRawDrafts((prev) => ({ ...prev, [item.key]: e.target.value }))
                         }
                         className="w-full rounded-lg border border-slate-800 bg-[#060913] p-3 font-mono text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
                       />
@@ -139,14 +650,15 @@ export function SettingsPage() {
                       <input
                         type="text"
                         aria-label={`Value for ${item.key}`}
-                        value={drafts[item.key] ?? ''}
+                        value={rawDrafts[item.key] ?? ''}
                         onChange={(e) =>
-                          setDrafts((prev) => ({ ...prev, [item.key]: e.target.value }))
+                          setRawDrafts((prev) => ({ ...prev, [item.key]: e.target.value }))
                         }
                         className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
                       />
                     )}
                   </div>
+
                   <div className="flex justify-end lg:col-span-2">
                     <button
                       type="button"
@@ -164,6 +676,99 @@ export function SettingsPage() {
           </div>
         )}
       </div>
+
+      {/* Add Setting Key Modal */}
+      <Modal
+        open={createOpen}
+        title="Add Runtime Setting Key"
+        subtitle="Creates or updates an entry in app_settings."
+        onClose={() => {
+          if (!creating) {
+            setCreateOpen(false);
+            setCreateError(null);
+          }
+        }}
+        busy={creating}
+      >
+        <form onSubmit={(e) => void handleCreateSetting(e)} className="space-y-4">
+          <div>
+            <label htmlFor="new-setting-key" className="mb-1 block text-xs font-medium text-slate-300">
+              Setting Key <span className="text-red-400">*</span>
+            </label>
+            <input
+              id="new-setting-key"
+              required
+              type="text"
+              value={newKey}
+              onChange={(e) => {
+                setNewKey(e.target.value);
+                if (createError) setCreateError(null);
+              }}
+              placeholder="e.g. promo_banner_config"
+              className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="new-setting-desc" className="mb-1 block text-xs font-medium text-slate-300">
+              Description
+            </label>
+            <input
+              id="new-setting-desc"
+              type="text"
+              value={newDescription}
+              onChange={(e) => setNewDescription(e.target.value)}
+              placeholder="Controls promotional banner visibility in Mini App"
+              className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="new-setting-val" className="mb-1 block text-xs font-medium text-slate-300">
+              Value (JSON object, array, boolean, number, or string)
+            </label>
+            <textarea
+              id="new-setting-val"
+              required
+              rows={5}
+              value={newValueRaw}
+              onChange={(e) => {
+                setNewValueRaw(e.target.value);
+                if (createError) setCreateError(null);
+              }}
+              placeholder='{"enabled": true} or "banner text" or 100'
+              className="w-full rounded-lg border border-slate-800 bg-[#060913] p-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+            />
+          </div>
+
+          {createError ? (
+            <div className="rounded-lg border border-red-500/40 bg-red-950/50 px-3 py-2 text-xs text-red-300">
+              {createError}
+            </div>
+          ) : null}
+
+          <div className="flex justify-end gap-3 pt-1">
+            <button
+              type="button"
+              disabled={creating}
+              onClick={() => {
+                setCreateOpen(false);
+                setCreateError(null);
+              }}
+              className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={creating}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+            >
+              {creating ? 'Saving...' : 'Create Setting'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

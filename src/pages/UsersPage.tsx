@@ -1,14 +1,24 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { DollarSign, Search, ShieldAlert, UserCheck } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import {
+  ArrowRight,
+  DollarSign,
+  Eye,
+  Search,
+  ShieldAlert,
+  UserCheck,
+  Users,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { adminApi } from '../lib/adminApi';
 import { hasPermission } from '../lib/rbac';
 import {
   formatDateTime,
+  formatNumber,
   formatUsd,
   generateIdempotencyKey,
+  truncateMiddle,
   validateBalanceAdjustment,
 } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
@@ -16,7 +26,16 @@ import { StatusBadge } from '../components/ui/StatusBadge';
 import { Pagination } from '../components/ui/Pagination';
 import { Modal } from '../components/ui/Modal';
 import { TableSkeleton } from '../components/ui/Skeletons';
-import type { AppUser } from '../types/admin';
+import type { AppUser, UserDetailsResponse } from '../types/admin';
+
+type UserStatusFilter = 'all' | 'active' | 'suspended';
+type UserDetailTab =
+  | 'profile'
+  | 'transactions'
+  | 'withdrawals'
+  | 'submissions'
+  | 'offers'
+  | 'referrals';
 
 export function UsersPage() {
   const { admin, refreshAdminData } = useAuth();
@@ -26,9 +45,11 @@ export function UsersPage() {
 
   const canManageUsers = hasPermission(admin?.role, 'manage_users');
   const canManageBalances = hasPermission(admin?.role, 'manage_balances');
+  const canViewTransactions = hasPermission(admin?.role, 'view_transactions');
 
   const [searchInput, setSearchInput] = useState(initialQuery);
   const [searchQuery, setSearchQuery] = useState(initialQuery);
+  const [statusFilter, setStatusFilter] = useState<UserStatusFilter>('all');
   const [page, setPage] = useState(1);
   const limit = 20;
   const [users, setUsers] = useState<AppUser[]>([]);
@@ -57,6 +78,13 @@ export function UsersPage() {
   const [balanceError, setBalanceError] = useState<string | null>(null);
   const [adjusting, setAdjusting] = useState(false);
 
+  // User details drawer/modal
+  const [detailUser, setDetailUser] = useState<AppUser | null>(null);
+  const [detailData, setDetailData] = useState<UserDetailsResponse | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailTab, setDetailTab] = useState<UserDetailTab>('profile');
+
   const loadUsers = useCallback(async () => {
     if (!canManageUsers && !canManageBalances) return;
     setLoading(true);
@@ -65,6 +93,7 @@ export function UsersPage() {
         page,
         limit,
         search: searchQuery || undefined,
+        status: statusFilter,
       });
       setUsers(res.users ?? []);
       setTotal(res.total ?? 0);
@@ -77,7 +106,7 @@ export function UsersPage() {
     } finally {
       setLoading(false);
     }
-  }, [canManageUsers, canManageBalances, page, searchQuery, pushToast]);
+  }, [canManageUsers, canManageBalances, page, searchQuery, statusFilter, pushToast]);
 
   useEffect(() => {
     void loadUsers();
@@ -91,6 +120,28 @@ export function UsersPage() {
     e.preventDefault();
     setPage(1);
     setSearchQuery(searchInput.trim());
+  }
+
+  async function openUserDetails(u: AppUser) {
+    setDetailUser(u);
+    setDetailData(null);
+    setDetailError(null);
+    setDetailTab('profile');
+    setDetailLoading(true);
+    try {
+      const res = await adminApi.getUserDetails({ userId: u.id });
+      setDetailData(res);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to load user details.';
+      setDetailError(message);
+      pushToast({
+        variant: 'error',
+        title: 'Failed to load user details',
+        description: message,
+      });
+    } finally {
+      setDetailLoading(false);
+    }
   }
 
   async function handleToggleStatus() {
@@ -182,24 +233,47 @@ export function UsersPage() {
     }
   }
 
+  const profileUser = detailData?.user ?? detailUser;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-100">Users & Wallets</h1>
           <p className="mt-1 text-sm text-slate-400">
-            Search Telegram accounts, manage account standing, and execute audited wallet
-            adjustments.
+            Search Telegram accounts, inspect activity profiles, manage account standing, and execute
+            audited wallet adjustments.
           </p>
         </div>
 
-        <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
-          <div className="relative w-72">
+        <form onSubmit={handleSearchSubmit} className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Filter users by status"
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value as UserStatusFilter);
+              setPage(1);
+            }}
+            className="h-10 rounded-lg border border-slate-800 bg-[#0B1120] px-3 text-xs font-medium text-slate-200 focus:border-blue-500 focus:outline-none"
+          >
+            <option value="all">All Statuses</option>
+            <option value="active">Active</option>
+            <option value="suspended">Suspended</option>
+          </select>
+
+          <div className="relative w-64 sm:w-72">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
             <input
               type="search"
               value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setSearchInput(next);
+                if (!next.trim() && searchQuery) {
+                  setSearchQuery('');
+                  setPage(1);
+                }
+              }}
               placeholder="Username, first name, or TG ID"
               className="h-10 w-full rounded-lg border border-slate-800 bg-[#0B1120] pl-9 pr-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
             />
@@ -262,6 +336,14 @@ export function UsersPage() {
                     </td>
                     <td className="px-5 py-3.5 text-right">
                       <div className="inline-flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void openUserDetails(u)}
+                          className="inline-flex items-center gap-1 rounded border border-blue-500/35 bg-blue-500/10 px-2.5 py-1.5 text-xs font-medium text-blue-300 hover:bg-blue-500/20"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          <span>View Details</span>
+                        </button>
                         {canManageBalances ? (
                           <button
                             type="button"
@@ -314,6 +396,385 @@ export function UsersPage() {
           disabled={loading}
         />
       </div>
+
+      {/* User Details Drawer / Modal */}
+      <Modal
+        open={Boolean(detailUser)}
+        title={
+          profileUser
+            ? `${profileUser.first_name || 'User'} ${profileUser.last_name || ''}`.trim()
+            : 'User Details'
+        }
+        subtitle={
+          profileUser
+            ? `${profileUser.username ? `@${profileUser.username} · ` : ''}TG ID: ${profileUser.telegram_id ?? '—'}`
+            : undefined
+        }
+        onClose={() => {
+          setDetailUser(null);
+          setDetailData(null);
+          setDetailError(null);
+        }}
+        maxWidthClass="max-w-4xl"
+      >
+        {detailLoading ? (
+          <TableSkeleton rows={5} cols={4} />
+        ) : detailError ? (
+          <div className="rounded-lg border border-red-500/35 bg-red-500/10 p-4 text-xs text-red-300">
+            {detailError}
+          </div>
+        ) : detailData && profileUser ? (
+          <div className="space-y-5">
+            {/* Section Tabs */}
+            <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-[#060913] p-1">
+              {(
+                [
+                  { id: 'profile', label: 'Profile' },
+                  {
+                    id: 'transactions',
+                    label: `Transactions (${detailData.transactions?.length ?? 0})`,
+                  },
+                  {
+                    id: 'withdrawals',
+                    label: `Withdrawals (${detailData.withdrawals?.length ?? 0})`,
+                  },
+                  {
+                    id: 'submissions',
+                    label: `Task Submissions (${detailData.submissions?.length ?? 0})`,
+                  },
+                  {
+                    id: 'offers',
+                    label: `Offer Completions (${detailData.offerCompletions?.length ?? 0})`,
+                  },
+                  {
+                    id: 'referrals',
+                    label: `Referrals (${detailData.referralsCount ?? detailData.referrals?.length ?? 0})`,
+                  },
+                ] as { id: UserDetailTab; label: string }[]
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setDetailTab(t.id)}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                    detailTab === t.id
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {detailTab === 'profile' ? (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="rounded-lg border border-slate-800 bg-[#060913] p-3.5">
+                    <p className="text-[11px] text-slate-400">Wallet Balance</p>
+                    <p className="mt-1 font-mono text-lg font-bold text-emerald-400">
+                      {formatUsd(profileUser.balance)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-[#060913] p-3.5">
+                    <p className="text-[11px] text-slate-400">Total Earned</p>
+                    <p className="mt-1 font-mono text-lg font-bold text-slate-100">
+                      {formatUsd(profileUser.total_earned ?? 0)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-[#060913] p-3.5">
+                    <p className="text-[11px] text-slate-400">Total Referrals</p>
+                    <p className="mt-1 font-mono text-lg font-bold text-sky-400">
+                      {formatNumber(detailData.referralsCount ?? detailData.referrals?.length ?? 0)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-800 bg-[#060913] p-4 text-xs sm:grid-cols-2">
+                  <div>
+                    <span className="text-slate-400">User ID: </span>
+                    <span className="font-mono text-slate-200">{profileUser.id}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Status: </span>
+                    <StatusBadge status={profileUser.status} />
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Telegram ID: </span>
+                    <span className="font-mono text-slate-200">
+                      {profileUser.telegram_id ?? '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Referral Code: </span>
+                    <span className="font-mono text-slate-200">
+                      {profileUser.referral_code || '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Referred By: </span>
+                    <span className="font-mono text-slate-200">
+                      {profileUser.referred_by || '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Joined: </span>
+                    <span className="font-mono text-slate-200">
+                      {formatDateTime(profileUser.created_at)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Last Active: </span>
+                    <span className="font-mono text-slate-200">
+                      {formatDateTime(profileUser.last_active_at)}
+                    </span>
+                  </div>
+                  {profileUser.suspension_reason ? (
+                    <div className="sm:col-span-2">
+                      <span className="text-red-300">Suspension Reason: </span>
+                      <span className="text-slate-200">{profileUser.suspension_reason}</span>
+                    </div>
+                  ) : null}
+                </div>
+
+                {canViewTransactions ? (
+                  <div className="flex justify-end">
+                    <Link
+                      to={`/transactions?userId=${encodeURIComponent(profileUser.id)}`}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-400 hover:text-blue-300"
+                    >
+                      <span>Open full ledger for this user</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {detailTab === 'transactions' ? (
+              detailData.transactions?.length ? (
+                <div className="overflow-x-auto rounded-lg border border-slate-800">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-800 bg-[#060913] text-slate-400">
+                      <tr>
+                        <th className="px-4 py-2.5">Type</th>
+                        <th className="px-4 py-2.5">Description</th>
+                        <th className="px-4 py-2.5">Status</th>
+                        <th className="px-4 py-2.5 text-right">Amount</th>
+                        <th className="px-4 py-2.5 text-right">Date</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60">
+                      {detailData.transactions.map((tx) => (
+                        <tr key={tx.id}>
+                          <td className="px-4 py-2.5 font-mono text-slate-200">{tx.type}</td>
+                          <td className="max-w-xs truncate px-4 py-2.5 text-slate-300">
+                            {tx.description || tx.reference || '—'}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <StatusBadge status={tx.status || 'completed'} />
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono font-semibold text-emerald-400">
+                            {formatUsd(tx.amount)}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono text-slate-400">
+                            {formatDateTime(tx.created_at)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="py-8 text-center text-xs text-slate-400">
+                  No recent transactions recorded for this user.
+                </p>
+              )
+            ) : null}
+
+            {detailTab === 'withdrawals' ? (
+              detailData.withdrawals?.length ? (
+                <div className="overflow-x-auto rounded-lg border border-slate-800">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-800 bg-[#060913] text-slate-400">
+                      <tr>
+                        <th className="px-4 py-2.5">Method</th>
+                        <th className="px-4 py-2.5">Destination</th>
+                        <th className="px-4 py-2.5">Status</th>
+                        <th className="px-4 py-2.5 text-right">Amount</th>
+                        <th className="px-4 py-2.5 text-right">Requested</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60">
+                      {detailData.withdrawals.map((w) => (
+                        <tr key={w.id}>
+                          <td className="px-4 py-2.5 font-mono uppercase text-slate-200">
+                            {w.method}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-slate-300">
+                            {truncateMiddle(w.destination_address)}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <StatusBadge status={w.status} />
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono font-semibold text-slate-100">
+                            {formatUsd(w.amount)}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono text-slate-400">
+                            {formatDateTime(w.created_at)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="py-8 text-center text-xs text-slate-400">
+                  No withdrawals recorded for this user.
+                </p>
+              )
+            ) : null}
+
+            {detailTab === 'submissions' ? (
+              detailData.submissions?.length ? (
+                <div className="overflow-x-auto rounded-lg border border-slate-800">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-800 bg-[#060913] text-slate-400">
+                      <tr>
+                        <th className="px-4 py-2.5">Task</th>
+                        <th className="px-4 py-2.5">Status</th>
+                        <th className="px-4 py-2.5 text-right">Reward</th>
+                        <th className="px-4 py-2.5 text-right">Submitted</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60">
+                      {detailData.submissions.map((s) => (
+                        <tr key={s.id}>
+                          <td className="px-4 py-2.5 text-slate-200">
+                            {s.task_title || s.task?.title || s.task_id}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <StatusBadge status={s.status} />
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono text-emerald-400">
+                            {formatUsd(s.task_reward ?? s.task?.reward ?? 0)}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono text-slate-400">
+                            {formatDateTime(s.created_at)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="py-8 text-center text-xs text-slate-400">
+                  No micro-task submissions recorded for this user.
+                </p>
+              )
+            ) : null}
+
+            {detailTab === 'offers' ? (
+              detailData.offerCompletions?.length ? (
+                <div className="overflow-x-auto rounded-lg border border-slate-800">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-800 bg-[#060913] text-slate-400">
+                      <tr>
+                        <th className="px-4 py-2.5">Offer</th>
+                        <th className="px-4 py-2.5">Provider</th>
+                        <th className="px-4 py-2.5">Status</th>
+                        <th className="px-4 py-2.5 text-right">User Reward</th>
+                        <th className="px-4 py-2.5 text-right">Completed</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60">
+                      {detailData.offerCompletions.map((oc) => (
+                        <tr key={oc.id}>
+                          <td className="px-4 py-2.5 text-slate-200">
+                            {oc.offer_title || oc.offer_id || 'Offer Completion'}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-slate-300">
+                            {oc.provider_key}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <StatusBadge status={oc.is_reversed ? 'reversed' : oc.status} />
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono text-emerald-400">
+                            {formatUsd(oc.user_reward_usd)}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono text-slate-400">
+                            {formatDateTime(oc.created_at)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="py-8 text-center text-xs text-slate-400">
+                  No offerwall completions recorded for this user.
+                </p>
+              )
+            ) : null}
+
+            {detailTab === 'referrals' ? (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 text-xs text-slate-300">
+                  <Users className="h-4 w-4 text-sky-400" />
+                  <span>
+                    Total Referred Users:{' '}
+                    <span className="font-mono font-semibold text-slate-100">
+                      {formatNumber(detailData.referralsCount ?? detailData.referrals?.length ?? 0)}
+                    </span>
+                  </span>
+                </div>
+                {detailData.referrals?.length ? (
+                  <div className="overflow-x-auto rounded-lg border border-slate-800">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-slate-800 bg-[#060913] text-slate-400">
+                        <tr>
+                          <th className="px-4 py-2.5">User</th>
+                          <th className="px-4 py-2.5">Telegram ID</th>
+                          <th className="px-4 py-2.5">Status</th>
+                          <th className="px-4 py-2.5 text-right">Total Earned</th>
+                          <th className="px-4 py-2.5 text-right">Joined</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/60">
+                        {detailData.referrals.map((refUser) => (
+                          <tr key={refUser.id}>
+                            <td className="px-4 py-2.5 text-slate-200">
+                              {refUser.username
+                                ? `@${refUser.username}`
+                                : refUser.first_name || refUser.id.slice(0, 10)}
+                            </td>
+                            <td className="px-4 py-2.5 font-mono text-slate-300">
+                              {refUser.telegram_id ?? '—'}
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <StatusBadge status={refUser.status} />
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-mono text-slate-200">
+                              {formatUsd(refUser.total_earned ?? 0)}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-mono text-slate-400">
+                              {formatDateTime(refUser.created_at)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="py-6 text-center text-xs text-slate-400">
+                    No referred users recorded yet.
+                  </p>
+                )}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </Modal>
 
       {/* Suspend / Activate Modal */}
       <Modal
