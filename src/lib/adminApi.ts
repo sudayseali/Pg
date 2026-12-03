@@ -12,6 +12,7 @@ import type {
   OfferCommissionConfig,
   OfferConversionsResponse,
   OfferDispute,
+  OfferProvider,
   OfferProvidersResponse,
   PaginatedAuditLogsResponse,
   PaginatedOffersResponse,
@@ -256,12 +257,13 @@ export const adminApi = {
   updateOfferProvider: (params: {
     providerKey: string;
     status?: string;
+    isVisible?: boolean;
     apiEnabled?: boolean;
     customListingEnabled?: boolean;
     syncEnabled?: boolean;
     commissionOverridePercent?: number | null;
     hostedWallUrlTemplate?: string | null;
-  }) => callAdminApi<{ provider: unknown }>('update_offer_provider', params),
+  }) => callAdminApi<{ provider: OfferProvider | unknown }>('update_offer_provider', params),
 
   updateCommissionConfig: (params: OfferCommissionConfig) =>
     callAdminApi<{ commissionConfig: OfferCommissionConfig }>('update_commission_config', {

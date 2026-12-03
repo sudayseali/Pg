@@ -219,11 +219,13 @@ export interface OfferProvider {
   display_name: string;
   integration_type: string;
   status: string;
+  is_visible?: boolean;
   api_enabled: boolean;
   custom_listing_enabled: boolean;
   sync_enabled: boolean;
   commission_override_percent: number | null;
   hosted_wall_url_template: string | null;
+  metadata?: Record<string, unknown> | null;
   last_sync_at: string | null;
   last_sync_status: string | null;
   last_error: string | null;
