@@ -48,11 +48,17 @@ export interface RecentTransaction {
   username?: string;
   user_email?: string;
   telegram_id?: string | number;
+  user?: {
+    id?: string;
+    username?: string | null;
+    telegram_id?: string | number | null;
+  };
   type: string;
   amount: number;
   status?: string;
   description?: string;
   reference?: string;
+  reference_id?: string;
   created_at: string;
 }
 
@@ -95,7 +101,8 @@ export interface AppUser {
   first_name?: string | null;
   last_name?: string | null;
   email?: string | null;
-  balance: number;
+  balance?: number;
+  wallet_balance?: number;
   total_earned?: number;
   status: 'active' | 'suspended';
   suspension_reason?: string | null;
@@ -122,12 +129,14 @@ export interface WithdrawalRecord {
   fee?: number;
   net_amount?: number;
   method: string;
-  destination_address: string;
+  destination_address?: string;
+  wallet_address?: string;
   status: 'pending' | 'approved' | 'rejected';
   tx_hash?: string | null;
   admin_note?: string | null;
   rejection_reason?: string | null;
-  created_at: string;
+  created_at?: string;
+  requested_at?: string;
   processed_at?: string | null;
   processed_by?: string | null;
   user?: {
@@ -136,6 +145,7 @@ export interface WithdrawalRecord {
     first_name?: string | null;
     telegram_id?: string | number | null;
     balance?: number;
+    wallet_balance?: number;
   };
 }
 
@@ -263,8 +273,10 @@ export interface AdminOffer {
   title: string;
   description?: string | null;
   category?: string | null;
-  provider_payout_usd: number;
-  user_reward_usd: number;
+  provider_payout_usd?: number;
+  provider_reward?: number;
+  user_reward_usd?: number;
+  user_reward?: number;
   countries?: string[] | null;
   devices?: string[] | null;
   image_url?: string | null;
@@ -289,9 +301,12 @@ export interface OfferConversion {
   provider_key: string;
   user_id: string;
   username?: string | null;
-  provider_payout_usd: number;
-  user_reward_usd: number;
+  provider_payout_usd?: number;
+  provider_reward?: number;
+  user_reward_usd?: number;
+  user_reward?: number;
   net_margin_usd?: number;
+  payvora_commission?: number;
   status: string;
   is_reversed?: boolean;
   transaction_id?: string | null;
@@ -302,12 +317,14 @@ export interface ProviderPostback {
   id: string;
   provider_key: string;
   external_tx_id?: string | null;
+  external_transaction_id?: string | null;
   signature_valid: boolean | null;
   processing_status: string;
   payout_usd?: number | null;
   error_message?: string | null;
   ip_address?: string | null;
-  created_at: string;
+  created_at?: string;
+  received_at?: string;
 }
 
 export interface OfferConversionsResponse {
@@ -324,7 +341,8 @@ export interface OfferDispute {
   offer_title?: string | null;
   provider_key?: string | null;
   expected_reward_usd?: number | null;
-  description: string;
+  description?: string | null;
+  reason?: string | null;
   proof_url?: string | null;
   status: 'open' | 'investigating' | 'resolved' | 'rejected';
   admin_note?: string | null;
@@ -363,6 +381,15 @@ export interface AntiFraudSecretsStatus {
   anyConfigured: boolean;
 }
 
+export interface VpnBlockEventDetails {
+  riskScore?: number | null;
+  risk_score?: number | null;
+  countryCode?: string | null;
+  country?: string | null;
+  context?: string | null;
+  reason?: string | null;
+}
+
 export interface VpnBlockEvent {
   id: string;
   user_id?: string | null;
@@ -373,6 +400,7 @@ export interface VpnBlockEvent {
   risk_score?: number | null;
   reason?: string | null;
   country?: string | null;
+  details?: VpnBlockEventDetails | null;
   created_at: string;
 }
 

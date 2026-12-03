@@ -253,6 +253,32 @@ export function OffersPage() {
     if (!canManageSettings || savingCommission) return;
 
     if (
+      !Number.isFinite(commission.default_user_share_percent) ||
+      commission.default_user_share_percent < 10 ||
+      commission.default_user_share_percent > 100
+    ) {
+      pushToast({
+        variant: 'error',
+        title: 'Invalid default user share',
+        description: 'Default User Share must be between 10% and 100% (10% minimum).',
+      });
+      return;
+    }
+
+    for (const [providerKey, overridePct] of Object.entries(
+      commission.provider_user_share_overrides,
+    )) {
+      if (!Number.isFinite(overridePct) || overridePct < 10 || overridePct > 100) {
+        pushToast({
+          variant: 'error',
+          title: `Invalid ${providerKey} share override`,
+          description: 'Partner commission share overrides must be between 10% and 100% (10% minimum).',
+        });
+        return;
+      }
+    }
+
+    if (
       !Number.isFinite(commission.min_user_reward_usd) ||
       commission.min_user_reward_usd < 0.001 ||
       commission.min_user_reward_usd > 10
@@ -429,13 +455,23 @@ export function OffersPage() {
   async function handleSaveProviderModal(e: React.FormEvent) {
     e.preventDefault();
     if (!editingProvider || savingProvider || !canManageSettings) return;
+
+    const overrideNum =
+      providerForm.commissionOverridePercent.trim() === ''
+        ? null
+        : Number.parseFloat(providerForm.commissionOverridePercent);
+
+    if (overrideNum !== null && (!Number.isFinite(overrideNum) || overrideNum < 10 || overrideNum > 100)) {
+      pushToast({
+        variant: 'error',
+        title: 'Invalid commission override',
+        description: 'Partner commission override must be between 10% and 100% (10% minimum).',
+      });
+      return;
+    }
+
     setSavingProvider(true);
     try {
-      const overrideNum =
-        providerForm.commissionOverridePercent.trim() === ''
-          ? null
-          : Number.parseFloat(providerForm.commissionOverridePercent);
-
       await adminApi.updateOfferProvider({
         providerKey: editingProvider.provider_key,
         status: providerForm.status,
@@ -669,7 +705,7 @@ export function OffersPage() {
                 <input
                   id="comm-share"
                   type="number"
-                  min="1"
+                  min="10"
                   max="100"
                   step="0.5"
                   disabled={!canManageSettings}
@@ -682,6 +718,9 @@ export function OffersPage() {
                   }
                   className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100 disabled:opacity-60"
                 />
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Minimum 10% (allowed range: 10% – 100%).
+                </p>
               </div>
               <div>
                 <label
@@ -734,9 +773,15 @@ export function OffersPage() {
 
             {providers.length > 0 ? (
               <div className="mt-6 border-t border-slate-800/80 pt-5">
-                <p className="mb-3 text-xs font-medium text-slate-300">
-                  Provider Share Overrides (%)
-                </p>
+                <div className="mb-3">
+                  <p className="text-xs font-medium text-slate-300">
+                    Provider Share Overrides (%)
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-400">
+                    Optional per-partner user share override (10% minimum, up to 100%). Leave blank
+                    to use global default.
+                  </p>
+                </div>
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   {providers.map((p) => (
                     <div key={p.provider_key}>
@@ -749,11 +794,11 @@ export function OffersPage() {
                       <input
                         id={`override-${p.provider_key}`}
                         type="number"
-                        min="1"
+                        min="10"
                         max="100"
                         step="0.5"
                         disabled={!canManageSettings}
-                        placeholder={`${commission.default_user_share_percent}%`}
+                        placeholder={`${commission.default_user_share_percent}% (min 10%)`}
                         value={commission.provider_user_share_overrides[p.provider_key] ?? ''}
                         onChange={(e) => {
                           const raw = e.target.value;
@@ -1217,10 +1262,10 @@ export function OffersPage() {
                           {offer.category ? ` · ${offer.category}` : ''}
                         </td>
                         <td className="px-5 py-3.5 text-right font-mono tabular-nums text-slate-300">
-                          {formatUsd(offer.provider_payout_usd)}
+                          {formatUsd(offer.provider_payout_usd ?? offer.provider_reward ?? 0)}
                         </td>
                         <td className="px-5 py-3.5 text-right font-mono font-semibold tabular-nums text-emerald-400">
-                          {formatUsd(offer.user_reward_usd)}
+                          {formatUsd(offer.user_reward_usd ?? offer.user_reward ?? 0)}
                         </td>
                         <td className="px-5 py-3.5 text-right">
                           <div className="inline-flex items-center gap-2">
@@ -1301,8 +1346,10 @@ export function OffersPage() {
                   </thead>
                   <tbody className="divide-y divide-slate-800/60">
                     {conversions.map((c) => {
+                      const payoutUsd = c.provider_payout_usd ?? c.provider_reward ?? 0;
+                      const userRewardUsd = c.user_reward_usd ?? c.user_reward ?? 0;
                       const margin =
-                        c.net_margin_usd ?? c.provider_payout_usd - c.user_reward_usd;
+                        c.net_margin_usd ?? c.payvora_commission ?? payoutUsd - userRewardUsd;
                       return (
                         <tr key={c.id} className="hover:bg-slate-800/30">
                           <td className="px-5 py-3">
@@ -1315,10 +1362,10 @@ export function OffersPage() {
                             {c.username ? `@${c.username}` : c.user_id}
                           </td>
                           <td className="px-5 py-3 text-right font-mono tabular-nums text-slate-200">
-                            {formatUsd(c.provider_payout_usd)}
+                            {formatUsd(payoutUsd)}
                           </td>
                           <td className="px-5 py-3 text-right font-mono tabular-nums text-slate-200">
-                            {formatUsd(c.user_reward_usd)}
+                            {formatUsd(userRewardUsd)}
                           </td>
                           <td className="px-5 py-3 text-right font-mono font-semibold tabular-nums text-emerald-400">
                             {formatUsd(margin)}
@@ -1368,7 +1415,7 @@ export function OffersPage() {
                       <tr key={pb.id} className="hover:bg-slate-800/30">
                         <td className="px-5 py-3 font-mono text-slate-200">{pb.provider_key}</td>
                         <td className="px-5 py-3 font-mono text-slate-300">
-                          {pb.external_tx_id || '—'}
+                          {pb.external_tx_id ?? pb.external_transaction_id ?? '—'}
                         </td>
                         <td className="px-5 py-3">
                           <StatusBadge
@@ -1391,7 +1438,7 @@ export function OffersPage() {
                             : '—'}
                         </td>
                         <td className="px-5 py-3 text-right font-mono tabular-nums text-slate-400">
-                          {formatDateTime(pb.created_at)}
+                          {formatDateTime(pb.created_at ?? pb.received_at)}
                         </td>
                       </tr>
                     ))}
@@ -1457,7 +1504,7 @@ export function OffersPage() {
                           <p className="font-mono text-slate-400">{d.provider_key || '—'}</p>
                         </td>
                         <td className="max-w-xs px-5 py-3.5 text-xs text-slate-300">
-                          <p className="line-clamp-2">{d.description}</p>
+                          <p className="line-clamp-2">{d.description ?? d.reason ?? '—'}</p>
                         </td>
                         <td className="px-5 py-3.5 text-right font-mono tabular-nums text-slate-200">
                           {d.expected_reward_usd ? formatUsd(d.expected_reward_usd) : '—'}
@@ -1525,16 +1572,19 @@ export function OffersPage() {
               <input
                 id="prov-override"
                 type="number"
-                min="1"
+                min="10"
                 max="100"
                 step="0.5"
-                placeholder="Use global default"
+                placeholder="Use global default (min 10%)"
                 value={providerForm.commissionOverridePercent}
                 onChange={(e) =>
                   setProviderForm((f) => ({ ...f, commissionOverridePercent: e.target.value }))
                 }
                 className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100"
               />
+              <p className="mt-1 text-[11px] text-slate-400">
+                10% minimum (allowed range: 10% – 100%).
+              </p>
             </div>
           </div>
 

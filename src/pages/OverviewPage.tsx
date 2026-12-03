@@ -522,104 +522,111 @@ export function OverviewPage() {
       </section>
 
       {/* Recent Transactions Ledger Table */}
-      <section className="fintech-card overflow-hidden rounded-2xl">
-        <div className="flex items-center justify-between border-b border-slate-800/80 px-5 py-4 sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700/80 bg-[#050914] text-slate-300">
-              <Layers className="h-4 w-4" aria-hidden="true" />
+      {canViewTransactions ? (
+        <section className="fintech-card overflow-hidden rounded-2xl">
+          <div className="flex items-center justify-between border-b border-slate-800/80 px-5 py-4 sm:px-6">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700/80 bg-[#050914] text-slate-300">
+                <Layers className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <div>
+                <h2 className="text-base font-semibold tracking-tight text-slate-50">
+                  Recent Transactions
+                </h2>
+                <p className="text-xs text-slate-400">Latest ledger entries across user wallets</p>
+              </div>
             </div>
-            <div>
-              <h2 className="text-base font-semibold tracking-tight text-slate-50">
-                Recent Transactions
-              </h2>
-              <p className="text-xs text-slate-400">Latest ledger entries across user wallets</p>
-            </div>
+
+            <Link
+              to="/transactions"
+              className="inline-flex items-center gap-1 text-xs font-medium text-blue-400 transition-colors hover:text-blue-300 whitespace-nowrap"
+            >
+              <span>View All</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
           </div>
 
-          <Link
-            to={canViewTransactions ? '/transactions' : '/withdrawals'}
-            className="inline-flex items-center gap-1 text-xs font-medium text-blue-400 transition-colors hover:text-blue-300 whitespace-nowrap"
-          >
-            <span>View All</span>
-            <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
-        </div>
+          {recentTransactions.length === 0 ? (
+            <div className="px-5 py-12 text-center text-sm text-slate-400">
+              No recent transactions recorded yet.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-slate-800/80 bg-[#050914]/80 text-xs font-medium text-slate-400">
+                  <tr>
+                    <th className="px-5 py-3">Reference</th>
+                    <th className="px-5 py-3">User</th>
+                    <th className="px-5 py-3">Type</th>
+                    <th className="px-5 py-3">Status</th>
+                    <th className="px-5 py-3 text-right">Amount</th>
+                    <th className="px-5 py-3 text-right">Timestamp</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {recentTransactions.map((tx) => {
+                    const typeMeta = getTransactionBadgeMeta(tx.type, tx.amount);
+                    const typeBadgeClasses =
+                      typeMeta.tone === 'blue'
+                        ? 'border-blue-500/30 bg-blue-500/15 text-blue-300'
+                        : typeMeta.tone === 'emerald'
+                          ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
+                          : typeMeta.tone === 'violet'
+                            ? 'border-violet-500/30 bg-violet-500/15 text-violet-300'
+                            : 'border-slate-700 bg-slate-800/70 text-slate-300';
 
-        {recentTransactions.length === 0 ? (
-          <div className="px-5 py-12 text-center text-sm text-slate-400">
-            No recent transactions recorded yet.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-800/80 bg-[#050914]/80 text-xs font-medium text-slate-400">
-                <tr>
-                  <th className="px-5 py-3">Reference</th>
-                  <th className="px-5 py-3">User</th>
-                  <th className="px-5 py-3">Type</th>
-                  <th className="px-5 py-3">Status</th>
-                  <th className="px-5 py-3 text-right">Amount</th>
-                  <th className="px-5 py-3 text-right">Timestamp</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60">
-                {recentTransactions.map((tx) => {
-                  const typeMeta = getTransactionBadgeMeta(tx.type, tx.amount);
-                  const typeBadgeClasses =
-                    typeMeta.tone === 'blue'
-                      ? 'border-blue-500/30 bg-blue-500/15 text-blue-300'
-                      : typeMeta.tone === 'emerald'
-                        ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
-                        : typeMeta.tone === 'violet'
-                          ? 'border-violet-500/30 bg-violet-500/15 text-violet-300'
-                          : 'border-slate-700 bg-slate-800/70 text-slate-300';
+                    const absUsd = formatUsd(Math.abs(tx.amount));
+                    const signedAmount = typeMeta.isOutflow ? `-${absUsd}` : `+${absUsd}`;
+                    const ref = tx.reference ?? tx.reference_id;
+                    const username = tx.username ?? tx.user?.username;
+                    const tgId = tx.telegram_id ?? tx.user?.telegram_id;
 
-                  const absUsd = formatUsd(Math.abs(tx.amount));
-                  const signedAmount = typeMeta.isOutflow ? `-${absUsd}` : `+${absUsd}`;
-
-                  return (
-                    <tr key={tx.id} className="transition-colors hover:bg-slate-800/25">
-                      <td className="px-5 py-3.5">
-                        <p className="font-mono text-xs font-semibold text-slate-200">
-                          {tx.reference || tx.description || tx.id.slice(0, 12)}
-                        </p>
-                        {tx.reference && tx.description ? (
-                          <p className="mt-0.5 max-w-xs truncate text-[11px] text-slate-500">
-                            {tx.description}
+                    return (
+                      <tr key={tx.id} className="transition-colors hover:bg-slate-800/25">
+                        <td className="px-5 py-3.5">
+                          <p className="font-mono text-xs font-semibold text-slate-200">
+                            {ref || tx.description || tx.id.slice(0, 12)}
                           </p>
-                        ) : null}
-                      </td>
-                      <td className="px-5 py-3.5 text-xs font-medium text-slate-200">
-                        {tx.username ? `@${tx.username}` : tx.user_email || tx.user_id || '—'}
-                      </td>
-                      <td className="px-5 py-3.5">
-                        <span
-                          className={`inline-flex items-center rounded-md border px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap ${typeBadgeClasses}`}
+                          {ref && tx.description ? (
+                            <p className="mt-0.5 max-w-xs truncate text-[11px] text-slate-500">
+                              {tx.description}
+                            </p>
+                          ) : null}
+                        </td>
+                        <td className="px-5 py-3.5 text-xs font-medium text-slate-200">
+                          {username
+                            ? `@${username}`
+                            : tx.user_email || (tgId ? `TG: ${tgId}` : tx.user_id || '—')}
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <span
+                            className={`inline-flex items-center rounded-md border px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap ${typeBadgeClasses}`}
+                          >
+                            {typeMeta.label}
+                          </span>
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <StatusBadge status={tx.status || 'completed'} />
+                        </td>
+                        <td
+                          className={`px-5 py-3.5 text-right font-mono text-sm font-semibold tabular-nums ${
+                            typeMeta.isOutflow ? 'text-rose-400' : 'text-emerald-400'
+                          }`}
                         >
-                          {typeMeta.label}
-                        </span>
-                      </td>
-                      <td className="px-5 py-3.5">
-                        <StatusBadge status={tx.status || 'completed'} />
-                      </td>
-                      <td
-                        className={`px-5 py-3.5 text-right font-mono text-sm font-semibold tabular-nums ${
-                          typeMeta.isOutflow ? 'text-rose-400' : 'text-emerald-400'
-                        }`}
-                      >
-                        {signedAmount}
-                      </td>
-                      <td className="px-5 py-3.5 text-right font-mono text-xs tabular-nums text-slate-400">
-                        {formatDateTime(tx.created_at)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+                          {signedAmount}
+                        </td>
+                        <td className="px-5 py-3.5 text-right font-mono text-xs tabular-nums text-slate-400">
+                          {formatDateTime(tx.created_at)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      ) : null}
     </div>
   );
 }

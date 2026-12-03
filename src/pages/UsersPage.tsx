@@ -323,7 +323,7 @@ export function UsersPage() {
                       {u.telegram_id ?? '—'}
                     </td>
                     <td className="px-5 py-3.5 text-right font-mono font-semibold tabular-nums text-slate-100">
-                      {formatUsd(u.balance)}
+                      {formatUsd(u.balance ?? u.wallet_balance ?? 0)}
                     </td>
                     <td className="px-5 py-3.5 text-right font-mono tabular-nums text-slate-400">
                       {formatUsd(u.total_earned ?? 0)}
@@ -473,7 +473,7 @@ export function UsersPage() {
                   <div className="rounded-lg border border-slate-800 bg-[#060913] p-3.5">
                     <p className="text-[11px] text-slate-400">Wallet Balance</p>
                     <p className="mt-1 font-mono text-lg font-bold text-emerald-400">
-                      {formatUsd(profileUser.balance)}
+                      {formatUsd(profileUser.balance ?? profileUser.wallet_balance ?? 0)}
                     </p>
                   </div>
                   <div className="rounded-lg border border-slate-800 bg-[#060913] p-3.5">
@@ -569,7 +569,7 @@ export function UsersPage() {
                         <tr key={tx.id}>
                           <td className="px-4 py-2.5 font-mono text-slate-200">{tx.type}</td>
                           <td className="max-w-xs truncate px-4 py-2.5 text-slate-300">
-                            {tx.description || tx.reference || '—'}
+                            {tx.description || tx.reference || tx.reference_id || '—'}
                           </td>
                           <td className="px-4 py-2.5">
                             <StatusBadge status={tx.status || 'completed'} />
@@ -612,7 +612,7 @@ export function UsersPage() {
                             {w.method}
                           </td>
                           <td className="px-4 py-2.5 font-mono text-slate-300">
-                            {truncateMiddle(w.destination_address)}
+                            {truncateMiddle(w.destination_address ?? w.wallet_address)}
                           </td>
                           <td className="px-4 py-2.5">
                             <StatusBadge status={w.status} />
@@ -621,7 +621,7 @@ export function UsersPage() {
                             {formatUsd(w.amount)}
                           </td>
                           <td className="px-4 py-2.5 text-right font-mono text-slate-400">
-                            {formatDateTime(w.created_at)}
+                            {formatDateTime(w.created_at ?? w.requested_at)}
                           </td>
                         </tr>
                       ))}
@@ -700,7 +700,7 @@ export function UsersPage() {
                             <StatusBadge status={oc.is_reversed ? 'reversed' : oc.status} />
                           </td>
                           <td className="px-4 py-2.5 text-right font-mono text-emerald-400">
-                            {formatUsd(oc.user_reward_usd)}
+                            {formatUsd(oc.user_reward_usd ?? oc.user_reward ?? 0)}
                           </td>
                           <td className="px-4 py-2.5 text-right font-mono text-slate-400">
                             {formatDateTime(oc.created_at)}
@@ -839,7 +839,7 @@ export function UsersPage() {
         title="Audited Balance Adjustment"
         subtitle={
           balanceTarget
-            ? `Current wallet: ${formatUsd(balanceTarget.balance)} · ${
+            ? `Current wallet: ${formatUsd(balanceTarget.balance ?? balanceTarget.wallet_balance ?? 0)} · ${
                 balanceTarget.username ? `@${balanceTarget.username}` : balanceTarget.id
               }`
             : undefined

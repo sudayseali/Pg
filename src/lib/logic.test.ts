@@ -36,8 +36,11 @@ test('RBAC: finance_admin and moderator permissions match specification', () => 
   assert.equal(hasPermission('finance_admin', 'manage_tasks'), false);
   assert.equal(hasPermission('moderator', 'review_submissions'), true);
   assert.equal(hasPermission('moderator', 'manage_withdrawals'), false);
+  assert.equal(hasPermission('moderator', 'view_transactions'), false);
   assert.equal(hasPermission('support', 'manage_users'), true);
   assert.equal(hasPermission('support', 'manage_balances'), false);
+  assert.equal(hasPermission('support', 'view_transactions'), false);
+  assert.equal(hasPermission('finance_admin', 'view_transactions'), true);
   assert.ok(ROLE_PERMISSION_MATRIX.finance.includes('view_audit_logs'));
 });
 

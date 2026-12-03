@@ -34,12 +34,15 @@ const TRANSACTION_STATUSES = [
   { value: 'reversed', label: 'Reversed' },
 ] as const;
 
-function escapeCsvCell(value: unknown): string {
+export function escapeCsvCell(value: unknown): string {
   const str = String(value ?? '');
-  if (/[",\n\r]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
+  const trimmed = str.trimStart();
+  const isFormulaRisk = /^[=+\-@\t\r]/.test(str) || /^[=+\-@\t\r]/.test(trimmed);
+  const safeStr = isFormulaRisk ? `'${str}` : str;
+  if (/[",\n\r]/.test(safeStr)) {
+    return `"${safeStr.replace(/"/g, '""')}"`;
   }
-  return str;
+  return safeStr;
 }
 
 export function TransactionsPage() {
@@ -136,18 +139,23 @@ export function TransactionsPage() {
       'Created At',
     ];
 
-    const rows = transactions.map((tx) => [
-      tx.id,
-      tx.reference ?? '',
-      tx.user_id ?? '',
-      tx.username ? `@${tx.username}` : tx.user_email ?? '',
-      tx.telegram_id ?? '',
-      tx.type,
-      tx.status ?? 'completed',
-      tx.amount,
-      tx.description ?? '',
-      tx.created_at,
-    ]);
+    const rows = transactions.map((tx) => {
+      const ref = tx.reference ?? tx.reference_id ?? '';
+      const username = tx.username ?? tx.user?.username;
+      const tgId = tx.telegram_id ?? tx.user?.telegram_id ?? '';
+      return [
+        tx.id,
+        ref,
+        tx.user_id ?? '',
+        username ? `@${username}` : tx.user_email ?? '',
+        tgId,
+        tx.type,
+        tx.status ?? 'completed',
+        tx.amount,
+        tx.description ?? '',
+        tx.created_at,
+      ];
+    });
 
     const csvContent = [headers, ...rows]
       .map((row) => row.map(escapeCsvCell).join(','))
@@ -317,12 +325,15 @@ export function TransactionsPage() {
 
                   const absUsd = formatUsd(Math.abs(tx.amount));
                   const signedAmount = typeMeta.isOutflow ? `-${absUsd}` : `+${absUsd}`;
+                  const ref = tx.reference ?? tx.reference_id;
+                  const username = tx.username ?? tx.user?.username;
+                  const tgId = tx.telegram_id ?? tx.user?.telegram_id;
 
                   return (
                     <tr key={tx.id} className="hover:bg-slate-800/30">
                       <td className="px-5 py-3.5">
                         <p className="font-mono text-xs font-semibold text-slate-200">
-                          {tx.reference || tx.id.slice(0, 14)}
+                          {ref || tx.id.slice(0, 14)}
                         </p>
                         {tx.description ? (
                           <p className="mt-0.5 max-w-sm truncate text-xs text-slate-400">
@@ -332,11 +343,11 @@ export function TransactionsPage() {
                       </td>
                       <td className="px-5 py-3.5 text-xs">
                         <p className="font-medium text-slate-200">
-                          {tx.username ? `@${tx.username}` : tx.user_email || tx.user_id || '—'}
+                          {username ? `@${username}` : tx.user_email || tx.user_id || '—'}
                         </p>
-                        {tx.telegram_id ? (
+                        {tgId ? (
                           <p className="mt-0.5 font-mono text-[11px] text-slate-400">
-                            TG: {tx.telegram_id}
+                            TG: {tgId}
                           </p>
                         ) : null}
                       </td>

@@ -200,6 +200,9 @@ export function WithdrawalsPage() {
                   const username = w.username || w.user?.username;
                   const firstName = w.first_name || w.user?.first_name;
                   const tgId = w.telegram_id || w.user?.telegram_id;
+                  const destinationAddress = w.destination_address ?? w.wallet_address ?? '';
+                  const requestedAt = w.created_at ?? w.requested_at;
+                  const userBalance = w.user?.balance ?? w.user?.wallet_balance;
                   return (
                     <tr key={w.id} className="hover:bg-slate-800/30">
                       <td className="px-5 py-3.5">
@@ -208,6 +211,9 @@ export function WithdrawalsPage() {
                         </p>
                         <p className="font-mono text-xs text-slate-500">
                           TG: {tgId ?? '—'}
+                          {userBalance !== undefined && userBalance !== null
+                            ? ` · Bal: ${formatUsd(userBalance)}`
+                            : ''}
                         </p>
                       </td>
                       <td className="px-5 py-3.5 font-mono text-xs font-medium text-slate-200 whitespace-nowrap">
@@ -216,15 +222,17 @@ export function WithdrawalsPage() {
                       <td className="px-5 py-3.5">
                         <div className="flex items-center gap-2">
                           <span
-                            title={w.destination_address}
+                            title={destinationAddress}
                             className="font-mono text-xs text-slate-300"
                           >
-                            {truncateMiddle(w.destination_address, 10, 8)}
+                            {truncateMiddle(destinationAddress, 10, 8)}
                           </span>
-                          <CopyButton
-                            value={w.destination_address}
-                            label={`Copy address ${w.destination_address}`}
-                          />
+                          {destinationAddress ? (
+                            <CopyButton
+                              value={destinationAddress}
+                              label={`Copy address ${destinationAddress}`}
+                            />
+                          ) : null}
                         </div>
                         {w.tx_hash ? (
                           <p className="mt-1 font-mono text-[11px] text-emerald-400">
@@ -244,7 +252,7 @@ export function WithdrawalsPage() {
                         ) : null}
                       </td>
                       <td className="px-5 py-3.5 text-right font-mono text-xs tabular-nums text-slate-400 whitespace-nowrap">
-                        {formatDateTime(w.created_at)}
+                        {formatDateTime(requestedAt)}
                       </td>
                       <td className="px-5 py-3.5 text-right">
                         {w.status === 'pending' ? (
@@ -311,10 +319,14 @@ export function WithdrawalsPage() {
             <div className="rounded-lg border border-slate-800 bg-[#060913] p-3.5 text-xs">
               <div className="flex items-center justify-between gap-2 text-slate-400">
                 <span>Destination Address</span>
-                <CopyButton value={approveTarget.destination_address} />
+                {(approveTarget.destination_address ?? approveTarget.wallet_address) ? (
+                  <CopyButton
+                    value={approveTarget.destination_address ?? approveTarget.wallet_address ?? ''}
+                  />
+                ) : null}
               </div>
               <p className="mt-1 break-all font-mono text-slate-200">
-                {approveTarget.destination_address}
+                {approveTarget.destination_address ?? approveTarget.wallet_address ?? '—'}
               </p>
             </div>
 

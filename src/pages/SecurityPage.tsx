@@ -315,26 +315,35 @@ export function SecurityPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
-                {recentBlocks.map((b) => (
-                  <tr key={b.id} className="hover:bg-slate-800/30">
-                    <td className="px-5 py-3 text-slate-200">
-                      {b.username ? `@${b.username}` : b.user_id || 'Anonymous'}
-                    </td>
-                    <td className="px-5 py-3 font-mono text-slate-300">
-                      {b.ip_address || '—'} {b.country ? `(${b.country})` : ''}
-                    </td>
-                    <td className="px-5 py-3 font-mono text-slate-300">{b.action_type || '—'}</td>
-                    <td className="px-5 py-3 text-right font-mono font-semibold tabular-nums text-red-400">
-                      {b.risk_score ?? '—'}
-                    </td>
-                    <td className="max-w-xs truncate px-5 py-3 text-slate-300">
-                      {b.reason || 'VPN / Proxy detected'}
-                    </td>
-                    <td className="px-5 py-3 text-right font-mono tabular-nums text-slate-400">
-                      {formatDateTime(b.created_at)}
-                    </td>
-                  </tr>
-                ))}
+                {recentBlocks.map((b) => {
+                  const details = b.details && typeof b.details === 'object' ? b.details : undefined;
+                  const country = b.country ?? details?.countryCode ?? details?.country;
+                  const actionContext = b.action_type ?? details?.context;
+                  const riskScore = b.risk_score ?? details?.riskScore ?? details?.risk_score;
+                  const reason = b.reason ?? details?.reason;
+                  return (
+                    <tr key={b.id} className="hover:bg-slate-800/30">
+                      <td className="px-5 py-3 text-slate-200">
+                        {b.username ? `@${b.username}` : b.user_id || 'Anonymous'}
+                      </td>
+                      <td className="px-5 py-3 font-mono text-slate-300">
+                        {b.ip_address || '—'} {country ? `(${country})` : ''}
+                      </td>
+                      <td className="px-5 py-3 font-mono text-slate-300">
+                        {actionContext || '—'}
+                      </td>
+                      <td className="px-5 py-3 text-right font-mono font-semibold tabular-nums text-red-400">
+                        {riskScore ?? '—'}
+                      </td>
+                      <td className="max-w-xs truncate px-5 py-3 text-slate-300">
+                        {reason || 'VPN / Proxy detected'}
+                      </td>
+                      <td className="px-5 py-3 text-right font-mono tabular-nums text-slate-400">
+                        {formatDateTime(b.created_at)}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
