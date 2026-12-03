@@ -14,11 +14,14 @@ import { useToast } from '../context/ToastContext';
 import { adminApi } from '../lib/adminApi';
 import { hasPermission } from '../lib/rbac';
 import {
+  formatCoins,
   formatDateTime,
   formatNumber,
   formatUsd,
   generateIdempotencyKey,
+  getTaskRewardCoins,
   truncateMiddle,
+  usdToCoins,
   validateBalanceAdjustment,
 } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
@@ -322,11 +325,19 @@ export function UsersPage() {
                     <td className="px-5 py-3.5 font-mono text-xs text-slate-300">
                       {u.telegram_id ?? '—'}
                     </td>
-                    <td className="px-5 py-3.5 text-right font-mono font-semibold tabular-nums text-slate-100">
-                      {formatUsd(u.balance ?? u.wallet_balance ?? 0)}
+                    <td className="px-5 py-3.5 text-right font-mono tabular-nums">
+                      <p className="font-semibold text-slate-100">
+                        {formatUsd(u.balance ?? u.wallet_balance ?? 0)}
+                      </p>
+                      <p className="text-[11px] text-amber-300/90">
+                        {formatCoins(usdToCoins(u.balance ?? u.wallet_balance ?? 0))}
+                      </p>
                     </td>
                     <td className="px-5 py-3.5 text-right font-mono tabular-nums text-slate-400">
-                      {formatUsd(u.total_earned ?? 0)}
+                      <p>{formatUsd(u.total_earned ?? 0)}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {formatCoins(usdToCoins(u.total_earned ?? 0))}
+                      </p>
                     </td>
                     <td className="px-5 py-3.5">
                       <StatusBadge status={u.status} />
@@ -475,11 +486,17 @@ export function UsersPage() {
                     <p className="mt-1 font-mono text-lg font-bold text-emerald-400">
                       {formatUsd(profileUser.balance ?? profileUser.wallet_balance ?? 0)}
                     </p>
+                    <p className="mt-0.5 font-mono text-xs text-amber-300">
+                      {formatCoins(usdToCoins(profileUser.balance ?? profileUser.wallet_balance ?? 0))}
+                    </p>
                   </div>
                   <div className="rounded-lg border border-slate-800 bg-[#060913] p-3.5">
                     <p className="text-[11px] text-slate-400">Total Earned</p>
                     <p className="mt-1 font-mono text-lg font-bold text-slate-100">
                       {formatUsd(profileUser.total_earned ?? 0)}
+                    </p>
+                    <p className="mt-0.5 font-mono text-xs text-slate-400">
+                      {formatCoins(usdToCoins(profileUser.total_earned ?? 0))}
                     </p>
                   </div>
                   <div className="rounded-lg border border-slate-800 bg-[#060913] p-3.5">
@@ -656,8 +673,13 @@ export function UsersPage() {
                           <td className="px-4 py-2.5">
                             <StatusBadge status={s.status} />
                           </td>
-                          <td className="px-4 py-2.5 text-right font-mono text-emerald-400">
-                            {formatUsd(s.task_reward ?? s.task?.reward ?? 0)}
+                          <td className="px-4 py-2.5 text-right font-mono font-semibold text-amber-300">
+                            {formatCoins(
+                              getTaskRewardCoins({
+                                reward_coins: s.task_reward_coins ?? s.task?.reward_coins,
+                                reward: s.task_reward ?? s.task?.reward ?? 0,
+                              }),
+                            )}
                           </td>
                           <td className="px-4 py-2.5 text-right font-mono text-slate-400">
                             {formatDateTime(s.created_at)}
@@ -699,8 +721,11 @@ export function UsersPage() {
                           <td className="px-4 py-2.5">
                             <StatusBadge status={oc.is_reversed ? 'reversed' : oc.status} />
                           </td>
-                          <td className="px-4 py-2.5 text-right font-mono text-emerald-400">
-                            {formatUsd(oc.user_reward_usd ?? oc.user_reward ?? 0)}
+                          <td className="px-4 py-2.5 text-right font-mono font-semibold text-amber-300">
+                            {formatCoins(
+                              oc.user_reward_coins ??
+                                usdToCoins(oc.user_reward_usd ?? oc.user_reward ?? 0),
+                            )}
                           </td>
                           <td className="px-4 py-2.5 text-right font-mono text-slate-400">
                             {formatDateTime(oc.created_at)}
@@ -839,7 +864,7 @@ export function UsersPage() {
         title="Audited Balance Adjustment"
         subtitle={
           balanceTarget
-            ? `Current wallet: ${formatUsd(balanceTarget.balance ?? balanceTarget.wallet_balance ?? 0)} · ${
+            ? `Current wallet: ${formatUsd(balanceTarget.balance ?? balanceTarget.wallet_balance ?? 0)} (${formatCoins(usdToCoins(balanceTarget.balance ?? balanceTarget.wallet_balance ?? 0))}) · ${
                 balanceTarget.username ? `@${balanceTarget.username}` : balanceTarget.id
               }`
             : undefined
@@ -893,6 +918,12 @@ export function UsersPage() {
               placeholder="5.00"
               className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100 disabled:opacity-60"
             />
+            <p className="mt-1 text-[11px] text-slate-400">
+              1 USD = 1,000 Coins
+              {balanceAmount.trim() !== '' && Number.parseFloat(balanceAmount) > 0
+                ? ` · Eq: ${formatCoins(usdToCoins(balanceAmount))}`
+                : ''}
+            </p>
           </div>
 
           <div>
@@ -922,8 +953,10 @@ export function UsersPage() {
           {confirmStep ? (
             <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
               Confirm {balanceType === 'credit' ? 'crediting' : 'deducting'}{' '}
-              <span className="font-mono font-semibold">{formatUsd(balanceAmount)}</span>? This
-              entry writes directly to the immutable ledger.
+              <span className="font-mono font-semibold">
+                {formatUsd(balanceAmount)} ({formatCoins(usdToCoins(balanceAmount))})
+              </span>
+              ? This entry writes directly to the immutable ledger.
             </div>
           ) : null}
 

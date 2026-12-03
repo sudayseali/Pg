@@ -7,9 +7,13 @@ import {
   ROLE_PERMISSION_MATRIX,
 } from './rbac';
 import {
+  coinsToUsd,
+  formatCoins,
   formatUsd,
+  formatUsdAsCoins,
   generateIdempotencyKey,
   getTaskCompletedCount,
+  getTaskRewardCoins,
   isImageUrl,
   isRejectedTelegramEmail,
   normalizeTaskCategory,
@@ -18,6 +22,7 @@ import {
   parseJobLengthMinutes,
   StructuredApiError,
   unwrapAdminApiResponse,
+  usdToCoins,
   validateBalanceAdjustment,
   validateRejectReason,
   validateTelegramChatId,
@@ -330,6 +335,27 @@ test('buildActivitySeriesFromDaily maps backend 14-day dailySeries directly with
   assert.equal(series.totalRevenue, 12.3466);
   assert.equal(series.totalPayouts, 5.505);
   assert.equal(series.hasAnyActivity, true);
+});
+
+test('Coins helpers convert between USD and Coins accurately at 1,000 Coins = $1 USD', () => {
+  assert.equal(usdToCoins(0.001), 1);
+  assert.equal(usdToCoins(0.25), 250);
+  assert.equal(usdToCoins('1.5'), 1500);
+  assert.equal(usdToCoins(null), 0);
+
+  assert.equal(coinsToUsd(1), 0.001);
+  assert.equal(coinsToUsd(250), 0.25);
+  assert.equal(coinsToUsd('1250'), 1.25);
+  assert.equal(coinsToUsd(undefined), 0);
+
+  assert.equal(formatCoins(250), '250 Coins');
+  assert.equal(formatCoins(12500), '12,500 Coins');
+  assert.equal(formatUsdAsCoins(0.05), '50 Coins');
+
+  assert.equal(getTaskRewardCoins({ reward_coins: 350, reward: 0.25 }), 350);
+  assert.equal(getTaskRewardCoins({ reward_coins: null, reward: 0.25 }), 250);
+  assert.equal(getTaskRewardCoins({ reward: '0.001' }), 1);
+  assert.equal(getTaskRewardCoins({}), 0);
 });
 
 

@@ -201,7 +201,9 @@ export const adminApi = {
     title: string;
     description: string;
     category: string;
-    reward: number;
+    reward?: number;
+    rewardCoins?: number;
+    rewardUnit?: 'coins';
     maxCompletions: number;
     targetUrl: string;
     jobLength?: number | string;
@@ -217,6 +219,8 @@ export const adminApi = {
     description?: string;
     category?: string;
     reward?: number;
+    rewardCoins?: number;
+    rewardUnit?: 'coins';
     maxCompletions?: number;
     targetUrl?: string;
     jobLength?: number | string;

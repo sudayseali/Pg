@@ -27,7 +27,14 @@ import {
   buildSmoothSvgPath,
   getTransactionBadgeMeta,
 } from '../lib/activityChart';
-import { formatDateTime, formatNumber, formatPercent, formatUsd } from '../lib/formatters';
+import {
+  formatCoins,
+  formatDateTime,
+  formatNumber,
+  formatPercent,
+  formatUsd,
+  usdToCoins,
+} from '../lib/formatters';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { KpiGridSkeleton, TableSkeleton } from '../components/ui/Skeletons';
 import { PlatformActivityChart } from '../components/dashboard/PlatformActivityChart';
@@ -463,7 +470,10 @@ export function OverviewPage() {
                 </div>
                 <div>
                   <p className="text-xs text-slate-400">User Rewards</p>
-                  <p className="mt-1 font-mono text-lg font-bold tabular-nums text-slate-50">
+                  <p className="mt-1 font-mono text-lg font-bold tabular-nums text-amber-300">
+                    {formatCoins(usdToCoins(offerAnalytics.totalUserRewards))}
+                  </p>
+                  <p className="font-mono text-[11px] tabular-nums text-slate-500">
                     {formatUsd(offerAnalytics.totalUserRewards)}
                   </p>
                 </div>

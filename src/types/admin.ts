@@ -164,6 +164,7 @@ export interface MicroTask {
   description: string;
   category: string;
   reward: number;
+  reward_coins?: number | null;
   max_completions: number;
   current_completions?: number;
   completions_count?: number;
@@ -183,6 +184,7 @@ export interface TaskSubmission {
   user_id: string;
   task_title?: string;
   task_reward?: number;
+  task_reward_coins?: number | null;
   username?: string | null;
   first_name?: string | null;
   telegram_id?: string | number | null;
@@ -198,6 +200,7 @@ export interface TaskSubmission {
     id: string;
     title: string;
     reward: number;
+    reward_coins?: number | null;
     category?: string;
   };
   user?: {
@@ -277,6 +280,7 @@ export interface AdminOffer {
   provider_reward?: number;
   user_reward_usd?: number;
   user_reward?: number;
+  user_reward_coins?: number | null;
   countries?: string[] | null;
   devices?: string[] | null;
   image_url?: string | null;
@@ -305,6 +309,7 @@ export interface OfferConversion {
   provider_reward?: number;
   user_reward_usd?: number;
   user_reward?: number;
+  user_reward_coins?: number | null;
   net_margin_usd?: number;
   payvora_commission?: number;
   status: string;
@@ -341,6 +346,7 @@ export interface OfferDispute {
   offer_title?: string | null;
   provider_key?: string | null;
   expected_reward_usd?: number | null;
+  expected_reward_coins?: number | null;
   description?: string | null;
   reason?: string | null;
   proof_url?: string | null;

@@ -14,7 +14,15 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { adminApi } from '../lib/adminApi';
 import { hasPermission } from '../lib/rbac';
-import { formatDateTime, formatNumber, formatPercent, formatUsd } from '../lib/formatters';
+import {
+  coinsToUsd,
+  formatCoins,
+  formatDateTime,
+  formatNumber,
+  formatPercent,
+  formatUsd,
+  usdToCoins,
+} from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { Pagination } from '../components/ui/Pagination';
@@ -537,21 +545,24 @@ export function OffersPage() {
   async function handleResolveDispute(e: React.FormEvent) {
     e.preventDefault();
     if (!resolveTarget || resolving) return;
-    const creditNum =
-      disputeForm.creditAmount.trim() === ''
-        ? undefined
-        : Number.parseFloat(disputeForm.creditAmount);
+    const trimmedCredit = disputeForm.creditAmount.trim();
+    const creditCoinsNum = trimmedCredit === '' ? undefined : Number(trimmedCredit);
 
-    if (creditNum !== undefined && (!Number.isFinite(creditNum) || creditNum < 0.001)) {
+    if (
+      creditCoinsNum !== undefined &&
+      (!Number.isFinite(creditCoinsNum) || !Number.isInteger(creditCoinsNum) || creditCoinsNum < 1)
+    ) {
       pushToast({
         variant: 'error',
         title: 'Invalid credit amount',
-        description: 'Minimum goodwill credit is $0.001 (or leave blank for no credit).',
+        description: 'Minimum goodwill credit is 1 Coin ($0.001) in whole numbers, or leave blank.',
       });
       return;
     }
 
-    if (creditNum && creditNum > 0 && !canManageBalances) {
+    const creditUsd = creditCoinsNum ? coinsToUsd(creditCoinsNum) : undefined;
+
+    if (creditUsd && creditUsd > 0 && !canManageBalances) {
       pushToast({
         variant: 'error',
         title: 'Permission required',
@@ -566,14 +577,14 @@ export function OffersPage() {
         disputeId: resolveTarget.id,
         status: disputeForm.status,
         adminNote: disputeForm.adminNote.trim(),
-        creditAmount: creditNum && creditNum > 0 ? creditNum : undefined,
+        creditAmount: creditUsd && creditUsd > 0 ? creditUsd : undefined,
       });
       pushToast({
         variant: 'success',
         title: 'Dispute updated',
         description:
-          creditNum && creditNum > 0
-            ? `Status set to ${disputeForm.status} and credited ${formatUsd(creditNum)}.`
+          creditCoinsNum && creditUsd
+            ? `Status set to ${disputeForm.status} and credited ${formatCoins(creditCoinsNum)} (${formatUsd(creditUsd)}).`
             : `Status set to ${disputeForm.status}.`,
       });
       setResolveTarget(null);
@@ -650,11 +661,11 @@ export function OffersPage() {
               </div>
               <div className="fintech-card rounded-xl p-5">
                 <p className="text-xs text-slate-400">Total User Rewards</p>
-                <p className="mt-2 font-mono text-2xl font-semibold tabular-nums text-slate-100">
-                  {formatUsd(analytics.totalUserRewards)}
+                <p className="mt-2 font-mono text-2xl font-semibold tabular-nums text-amber-300">
+                  {formatCoins(usdToCoins(analytics.totalUserRewards))}
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  {formatNumber(analytics.activeOffers)} active offers live
+                  {formatUsd(analytics.totalUserRewards)} · {formatNumber(analytics.activeOffers)} active offers live
                 </p>
               </div>
               <div className="fintech-card rounded-xl p-5">
@@ -745,6 +756,9 @@ export function OffersPage() {
                   }
                   className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100 disabled:opacity-60"
                 />
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Eq: {formatCoins(usdToCoins(commission.min_user_reward_usd))}
+                </p>
               </div>
               <div>
                 <label
@@ -768,6 +782,9 @@ export function OffersPage() {
                   }
                   className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100 disabled:opacity-60"
                 />
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Eq: {formatCoins(usdToCoins(commission.max_user_reward_usd))}
+                </p>
               </div>
             </div>
 
@@ -1264,8 +1281,16 @@ export function OffersPage() {
                         <td className="px-5 py-3.5 text-right font-mono tabular-nums text-slate-300">
                           {formatUsd(offer.provider_payout_usd ?? offer.provider_reward ?? 0)}
                         </td>
-                        <td className="px-5 py-3.5 text-right font-mono font-semibold tabular-nums text-emerald-400">
-                          {formatUsd(offer.user_reward_usd ?? offer.user_reward ?? 0)}
+                        <td className="px-5 py-3.5 text-right font-mono tabular-nums">
+                          <p className="font-semibold text-amber-300">
+                            {formatCoins(
+                              offer.user_reward_coins ??
+                                usdToCoins(offer.user_reward_usd ?? offer.user_reward ?? 0),
+                            )}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            {formatUsd(offer.user_reward_usd ?? offer.user_reward ?? 0)}
+                          </p>
                         </td>
                         <td className="px-5 py-3.5 text-right">
                           <div className="inline-flex items-center gap-2">
@@ -1364,8 +1389,11 @@ export function OffersPage() {
                           <td className="px-5 py-3 text-right font-mono tabular-nums text-slate-200">
                             {formatUsd(payoutUsd)}
                           </td>
-                          <td className="px-5 py-3 text-right font-mono tabular-nums text-slate-200">
-                            {formatUsd(userRewardUsd)}
+                          <td className="px-5 py-3 text-right font-mono tabular-nums">
+                            <p className="font-semibold text-amber-300">
+                              {formatCoins(c.user_reward_coins ?? usdToCoins(userRewardUsd))}
+                            </p>
+                            <p className="text-[11px] text-slate-500">{formatUsd(userRewardUsd)}</p>
                           </td>
                           <td className="px-5 py-3 text-right font-mono font-semibold tabular-nums text-emerald-400">
                             {formatUsd(margin)}
@@ -1507,7 +1535,22 @@ export function OffersPage() {
                           <p className="line-clamp-2">{d.description ?? d.reason ?? '—'}</p>
                         </td>
                         <td className="px-5 py-3.5 text-right font-mono tabular-nums text-slate-200">
-                          {d.expected_reward_usd ? formatUsd(d.expected_reward_usd) : '—'}
+                          {d.expected_reward_coins || d.expected_reward_usd ? (
+                            <div>
+                              <p className="font-semibold text-amber-300">
+                                {formatCoins(
+                                  d.expected_reward_coins ?? usdToCoins(d.expected_reward_usd),
+                                )}
+                              </p>
+                              {d.expected_reward_usd ? (
+                                <p className="text-[11px] text-slate-500">
+                                  {formatUsd(d.expected_reward_usd)}
+                                </p>
+                              ) : null}
+                            </div>
+                          ) : (
+                            '—'
+                          )}
                         </td>
                         <td className="px-5 py-3.5">
                           <StatusBadge status={d.status} />
@@ -1520,9 +1563,11 @@ export function OffersPage() {
                               setDisputeForm({
                                 status: d.status === 'open' ? 'resolved' : d.status,
                                 adminNote: d.admin_note ?? '',
-                                creditAmount: d.expected_reward_usd
-                                  ? String(d.expected_reward_usd)
-                                  : '',
+                                creditAmount: d.expected_reward_coins
+                                  ? String(Math.round(d.expected_reward_coins))
+                                  : d.expected_reward_usd
+                                    ? String(usdToCoins(d.expected_reward_usd))
+                                    : '',
                               });
                             }}
                             className="rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
@@ -1698,18 +1743,24 @@ export function OffersPage() {
           {canManageBalances ? (
             <div>
               <label htmlFor="disp-credit" className="mb-1 block text-xs font-medium text-slate-300">
-                Optional Goodwill / Missing Credit (USD)
+                Optional Goodwill / Missing Credit (Coins)
               </label>
               <input
                 id="disp-credit"
                 type="number"
-                min="0.001"
-                step="0.001"
-                placeholder="Leave blank for no credit (min 0.001)"
+                min="1"
+                step="1"
+                placeholder="Leave blank for no credit (min 1 Coin)"
                 value={disputeForm.creditAmount}
                 onChange={(e) => setDisputeForm((f) => ({ ...f, creditAmount: e.target.value }))}
                 className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100"
               />
+              <p className="mt-1 text-[11px] text-slate-400">
+                1,000 Coins = $1.00 USD
+                {disputeForm.creditAmount.trim() !== '' && Number(disputeForm.creditAmount) > 0
+                  ? ` · Will credit ${formatUsd(coinsToUsd(disputeForm.creditAmount))}`
+                  : ''}
+              </p>
             </div>
           ) : null}
 

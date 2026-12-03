@@ -21,10 +21,13 @@ import { useToast } from '../context/ToastContext';
 import { adminApi } from '../lib/adminApi';
 import { hasPermission } from '../lib/rbac';
 import {
+  coinsToUsd,
+  formatCoins,
   formatDateTime,
   formatNumber,
   formatUsd,
   getTaskCompletedCount,
+  getTaskRewardCoins,
   isImageUrl,
   isSafeHttpUrl,
   normalizeTaskCategory,
@@ -105,7 +108,7 @@ export function TasksPage() {
     title: '',
     description: '',
     category: 'Social',
-    reward: '0.25',
+    reward: '250',
     maxCompletions: '100',
     targetUrl: '',
     jobLength: '2',
@@ -138,7 +141,7 @@ export function TasksPage() {
     title: '',
     description: '',
     category: 'Social',
-    reward: '0.25',
+    reward: '250',
     maxCompletions: '100',
     targetUrl: '',
     jobLength: '2',
@@ -275,13 +278,14 @@ export function TasksPage() {
     setChatIdError(null);
     setCountriesError(null);
 
-    const rewardNum = Number.parseFloat(taskForm.reward);
+    const rewardCoinsNum = Number(taskForm.reward.trim());
     const maxNum = Number.parseInt(taskForm.maxCompletions, 10);
     if (
       !taskForm.title.trim() ||
       !taskForm.description.trim() ||
       !taskForm.targetUrl.trim() ||
-      !Number.isFinite(rewardNum) ||
+      !taskForm.reward.trim() ||
+      !Number.isFinite(rewardCoinsNum) ||
       !Number.isFinite(maxNum) ||
       maxNum <= 0
     ) {
@@ -289,16 +293,16 @@ export function TasksPage() {
         variant: 'error',
         title: 'Invalid task fields',
         description:
-          'Provide a valid title, description, target URL, reward, and max completions.',
+          'Provide a valid title, description, target URL, reward (Coins), and max completions.',
       });
       return;
     }
 
-    if (rewardNum < 0.001) {
+    if (!Number.isInteger(rewardCoinsNum) || rewardCoinsNum < 1 || rewardCoinsNum > 100000) {
       pushToast({
         variant: 'error',
         title: 'Invalid task reward',
-        description: 'Minimum task reward is $0.001',
+        description: 'Task reward must be a whole number between 1 and 100,000 Coins ($0.001 – $100).',
       });
       return;
     }
@@ -327,7 +331,8 @@ export function TasksPage() {
         title: taskForm.title.trim(),
         description: taskForm.description.trim(),
         category: normalizeTaskCategory(taskForm.category),
-        reward: rewardNum,
+        rewardCoins: rewardCoinsNum,
+        rewardUnit: 'coins',
         maxCompletions: maxNum,
         targetUrl: taskForm.targetUrl.trim(),
         jobLength: parsedMinutes ?? (taskForm.jobLength.trim() || undefined),
@@ -339,7 +344,7 @@ export function TasksPage() {
       pushToast({
         variant: 'success',
         title: 'Micro-task created',
-        description: 'Task is live and Telegram alert broadcast triggered.',
+        description: `Published with ${formatCoins(rewardCoinsNum)} reward and Telegram alert triggered.`,
       });
       setCreateOpen(false);
       setShowAutoProofField(false);
@@ -349,7 +354,7 @@ export function TasksPage() {
         title: '',
         description: '',
         category: 'Social',
-        reward: '0.25',
+        reward: '250',
         maxCompletions: '100',
         targetUrl: '',
         jobLength: '2',
@@ -430,7 +435,10 @@ export function TasksPage() {
       title: task.title ?? '',
       description: task.description ?? '',
       category: normalizeTaskCategory(task.category),
-      reward: String(task.reward ?? 0.25),
+      reward:
+        task.reward_coins !== null && task.reward_coins !== undefined || task.reward !== undefined
+          ? String(getTaskRewardCoins(task))
+          : '250',
       maxCompletions: String(task.max_completions ?? 100),
       targetUrl: task.target_url ?? '',
       jobLength: formatJobLengthForInput(task.job_length),
@@ -452,13 +460,14 @@ export function TasksPage() {
     setEditChatIdError(null);
     setEditCountriesError(null);
 
-    const rewardNum = Number.parseFloat(editForm.reward);
+    const rewardCoinsNum = Number(editForm.reward.trim());
     const maxNum = Number.parseInt(editForm.maxCompletions, 10);
     if (
       !editForm.title.trim() ||
       !editForm.description.trim() ||
       !editForm.targetUrl.trim() ||
-      !Number.isFinite(rewardNum) ||
+      !editForm.reward.trim() ||
+      !Number.isFinite(rewardCoinsNum) ||
       !Number.isFinite(maxNum) ||
       maxNum <= 0
     ) {
@@ -466,16 +475,16 @@ export function TasksPage() {
         variant: 'error',
         title: 'Invalid task fields',
         description:
-          'Provide a valid title, description, target URL, reward, and max completions.',
+          'Provide a valid title, description, target URL, reward (Coins), and max completions.',
       });
       return;
     }
 
-    if (rewardNum < 0.001) {
+    if (!Number.isInteger(rewardCoinsNum) || rewardCoinsNum < 1 || rewardCoinsNum > 100000) {
       pushToast({
         variant: 'error',
         title: 'Invalid task reward',
-        description: 'Minimum task reward is $0.001',
+        description: 'Task reward must be a whole number between 1 and 100,000 Coins ($0.001 – $100).',
       });
       return;
     }
@@ -505,7 +514,8 @@ export function TasksPage() {
         title: editForm.title.trim(),
         description: editForm.description.trim(),
         category: normalizeTaskCategory(editForm.category),
-        reward: rewardNum,
+        rewardCoins: rewardCoinsNum,
+        rewardUnit: 'coins',
         maxCompletions: maxNum,
         targetUrl: editForm.targetUrl.trim(),
         jobLength: parsedMinutes ?? (editForm.jobLength.trim() || undefined),
@@ -779,7 +789,7 @@ export function TasksPage() {
                           )}
                         </td>
                         <td className="px-5 py-3.5 text-right font-mono font-semibold tabular-nums text-emerald-400">
-                          {formatUsd(task.reward)}
+                          {formatCoins(getTaskRewardCoins(task))}
                         </td>
                         <td className="px-5 py-3.5">
                           <div className="w-40">
@@ -933,7 +943,10 @@ export function TasksPage() {
                         ? `@${sub.username || sub.user?.username}`
                         : sub.first_name || sub.user?.first_name || 'User';
                     const taskTitle = sub.task_title || sub.task?.title || 'Micro-Task';
-                    const reward = sub.task_reward ?? sub.task?.reward ?? 0;
+                    const rewardCoins =
+                      sub.task_reward_coins ??
+                      sub.task?.reward_coins ??
+                      Math.round(Number(sub.task_reward ?? sub.task?.reward ?? 0) * 1000);
 
                     return (
                       <button
@@ -955,7 +968,7 @@ export function TasksPage() {
                         </div>
                         <div className="flex items-center gap-3 shrink-0">
                           <span className="font-mono text-xs font-semibold tabular-nums text-emerald-400">
-                            {formatUsd(reward)}
+                            {formatCoins(rewardCoins)}
                           </span>
                           <StatusBadge status={sub.status} />
                         </div>
@@ -983,7 +996,17 @@ export function TasksPage() {
                         {selectedSub.task_title || selectedSub.task?.title || 'Proof Review'}
                       </h2>
                       <p className="mt-1 text-xs text-slate-400">
-                        Submitted {formatDateTime(selectedSub.created_at)}
+                        Submitted {formatDateTime(selectedSub.created_at)} ·{' '}
+                        <span className="font-mono font-semibold text-emerald-400">
+                          {formatCoins(
+                            selectedSub.task_reward_coins ??
+                              selectedSub.task?.reward_coins ??
+                              Math.round(
+                                Number(selectedSub.task_reward ?? selectedSub.task?.reward ?? 0) *
+                                  1000,
+                              ),
+                          )}
+                        </span>
                       </p>
                     </div>
                     <StatusBadge status={selectedSub.status} />
@@ -1242,18 +1265,22 @@ export function TasksPage() {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label htmlFor="task-reward" className="mb-1 block text-xs font-medium text-slate-300">
-                Reward (USD)
+                Reward (Coins)
               </label>
               <input
                 id="task-reward"
                 required
                 type="number"
-                step="0.001"
-                min="0.001"
+                step="1"
+                min="1"
+                max="100000"
                 value={taskForm.reward}
                 onChange={(e) => setTaskForm((p) => ({ ...p, reward: e.target.value }))}
                 className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
               />
+              <p className="mt-1 text-[11px] text-slate-400">
+                1 – 100,000 Coins (1,000 Coins = $1 · {formatUsd(coinsToUsd(taskForm.reward))})
+              </p>
             </div>
             <div>
               <label htmlFor="task-max" className="mb-1 block text-xs font-medium text-slate-300">
@@ -1420,7 +1447,7 @@ export function TasksPage() {
               <div className="flex items-center justify-between gap-2">
                 <span className="text-slate-400">Task Reward</span>
                 <span className="font-mono font-semibold text-emerald-400">
-                  {formatUsd(deleteTarget.reward)}
+                  {formatCoins(getTaskRewardCoins(deleteTarget))}
                 </span>
               </div>
               <div className="mt-1 flex items-center justify-between gap-2">
@@ -1606,18 +1633,22 @@ export function TasksPage() {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label htmlFor="edit-task-reward" className="mb-1 block text-xs font-medium text-slate-300">
-                Reward (USD)
+                Reward (Coins)
               </label>
               <input
                 id="edit-task-reward"
                 required
                 type="number"
-                step="0.001"
-                min="0.001"
+                step="1"
+                min="1"
+                max="100000"
                 value={editForm.reward}
                 onChange={(e) => setEditForm((p) => ({ ...p, reward: e.target.value }))}
                 className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
               />
+              <p className="mt-1 text-[11px] text-slate-400">
+                1 – 100,000 Coins (1,000 Coins = $1 · {formatUsd(coinsToUsd(editForm.reward))})
+              </p>
             </div>
             <div>
               <label htmlFor="edit-task-max" className="mb-1 block text-xs font-medium text-slate-300">

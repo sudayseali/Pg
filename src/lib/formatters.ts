@@ -36,6 +36,30 @@ export function formatUsd(value: number | string | null | undefined): string {
   }).format(safe);
 }
 
+export const COINS_PER_USD = 1000;
+
+export function usdToCoins(value: number | string | null | undefined): number {
+  const numeric = typeof value === 'string' ? Number.parseFloat(value) : Number(value ?? 0);
+  const safe = Number.isFinite(numeric) ? numeric : 0;
+  return Math.round(safe * COINS_PER_USD);
+}
+
+export function coinsToUsd(coins: number | string | null | undefined): number {
+  const numeric = typeof coins === 'string' ? Number.parseFloat(coins) : Number(coins ?? 0);
+  const safe = Number.isFinite(numeric) ? numeric : 0;
+  return Number((safe / COINS_PER_USD).toFixed(4));
+}
+
+export function formatCoins(coins: number | string | null | undefined): string {
+  const numeric = typeof coins === 'string' ? Number.parseFloat(coins) : Number(coins ?? 0);
+  const safe = Number.isFinite(numeric) ? Math.round(numeric) : 0;
+  return `${new Intl.NumberFormat('en-US').format(safe)} Coins`;
+}
+
+export function formatUsdAsCoins(usd: number | string | null | undefined): string {
+  return formatCoins(usdToCoins(usd));
+}
+
 export function formatNumber(value: number | string | null | undefined): string {
   const numeric = typeof value === 'string' ? Number.parseFloat(value) : Number(value ?? 0);
   const safe = Number.isFinite(numeric) ? numeric : 0;
@@ -137,6 +161,17 @@ export function getTaskCompletedCount(task: {
   completions_count?: number | null;
 }): number {
   return task.current_completions ?? task.completions_count ?? 0;
+}
+
+export function getTaskRewardCoins(task: {
+  reward_coins?: number | null;
+  reward?: number | string | null;
+}): number {
+  if (typeof task.reward_coins === 'number' && Number.isFinite(task.reward_coins)) {
+    return Math.round(task.reward_coins);
+  }
+  const usd = typeof task.reward === 'string' ? Number.parseFloat(task.reward) : Number(task.reward ?? 0);
+  return Number.isFinite(usd) ? Math.round(usd * COINS_PER_USD) : 0;
 }
 
 export function validateTelegramChatId(chatIdRaw: string): {
