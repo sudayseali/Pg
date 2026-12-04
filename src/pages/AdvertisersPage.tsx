@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Bot,
@@ -75,7 +75,12 @@ export function AdvertisersPage() {
 
   const canAccessPage = canAccessRoute(admin?.role, '/advertisers');
   const canViewDashboard = hasPermission(admin?.role, 'view_dashboard');
-  const visibleTabs = getVisibleAdvertiserTabs(admin?.role);
+  const visibleTabs = useMemo(() => getVisibleAdvertiserTabs(admin?.role), [admin?.role]);
+  const canAdvTab = visibleTabs.includes('advertisers');
+  const canCampTab = visibleTabs.includes('campaigns');
+  const canDepTab = visibleTabs.includes('deposits');
+  const canSubTab = visibleTabs.includes('submissions');
+  const canWebhookTab = visibleTabs.includes('webhooks');
   const defaultTab: AdvertiserTabId = visibleTabs[0] ?? 'advertisers';
 
   const [activeTab, setActiveTab] = useState<AdvertiserTabId>(defaultTab);
@@ -160,7 +165,7 @@ export function AdvertisersPage() {
   }, [canViewDashboard]);
 
   const loadAdvertisers = useCallback(async () => {
-    if (!visibleTabs.includes('advertisers')) return;
+    if (!canAdvTab) return;
     setAdvLoading(true);
     try {
       const res = await adminApi.getAdvertisers({
@@ -180,10 +185,10 @@ export function AdvertisersPage() {
     } finally {
       setAdvLoading(false);
     }
-  }, [visibleTabs, advPage, advStatusFilter, advSearch, pushToast]);
+  }, [canAdvTab, advPage, advStatusFilter, advSearch, pushToast]);
 
   const loadCampaigns = useCallback(async () => {
-    if (!visibleTabs.includes('campaigns')) return;
+    if (!canCampTab) return;
     setCampLoading(true);
     try {
       const res = await adminApi.getAdvertiserCampaigns({ status: campStatusFilter });
@@ -197,10 +202,10 @@ export function AdvertisersPage() {
     } finally {
       setCampLoading(false);
     }
-  }, [visibleTabs, campStatusFilter, pushToast]);
+  }, [canCampTab, campStatusFilter, pushToast]);
 
   const loadDeposits = useCallback(async () => {
-    if (!visibleTabs.includes('deposits')) return;
+    if (!canDepTab) return;
     setDepLoading(true);
     try {
       const res = await adminApi.getAdvertiserDeposits({
@@ -218,10 +223,10 @@ export function AdvertisersPage() {
     } finally {
       setDepLoading(false);
     }
-  }, [visibleTabs, depProviderFilter, depStatusFilter, pushToast]);
+  }, [canDepTab, depProviderFilter, depStatusFilter, pushToast]);
 
   const loadSubmissionOversight = useCallback(async () => {
-    if (!visibleTabs.includes('submissions')) return;
+    if (!canSubTab) return;
     setSubOversightLoading(true);
     try {
       const res = await adminApi.getAdvertiserSubmissions();
@@ -242,10 +247,10 @@ export function AdvertisersPage() {
     } finally {
       setSubOversightLoading(false);
     }
-  }, [visibleTabs, pushToast]);
+  }, [canSubTab, pushToast]);
 
   const loadWebhookLogs = useCallback(async () => {
-    if (!visibleTabs.includes('webhooks')) return;
+    if (!canWebhookTab) return;
     setWebhookLoading(true);
     try {
       const res = await adminApi.getPaymentWebhookLogs();
@@ -259,7 +264,7 @@ export function AdvertisersPage() {
     } finally {
       setWebhookLoading(false);
     }
-  }, [visibleTabs, pushToast]);
+  }, [canWebhookTab, pushToast]);
 
   useEffect(() => {
     if (canAccessPage) {
