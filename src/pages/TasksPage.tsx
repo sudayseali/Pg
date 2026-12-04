@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ExternalLink,
   Image as ImageIcon,
+  Lock,
   Pause,
   Pencil,
   Play,
@@ -28,6 +29,7 @@ import {
   formatUsd,
   getTaskCompletedCount,
   getTaskRewardCoins,
+  isAdvertiserTask,
   isImageUrl,
   isSafeHttpUrl,
   normalizeTaskCategory,
@@ -397,7 +399,9 @@ export function TasksPage() {
   }
 
   async function handleDeleteTask() {
-    if (!deleteTarget || deletingTaskId || !canManageTasks) return;
+    if (!deleteTarget || deletingTaskId || !canManageTasks || isAdvertiserTask(deleteTarget)) {
+      return;
+    }
     const target = deleteTarget;
     setDeletingTaskId(target.id);
     setDeleteError(null);
@@ -460,16 +464,18 @@ export function TasksPage() {
     setEditChatIdError(null);
     setEditCountriesError(null);
 
+    const isEscrowLocked = isAdvertiserTask(editTarget);
     const rewardCoinsNum = Number(editForm.reward.trim());
     const maxNum = Number.parseInt(editForm.maxCompletions, 10);
     if (
       !editForm.title.trim() ||
       !editForm.description.trim() ||
       !editForm.targetUrl.trim() ||
-      !editForm.reward.trim() ||
-      !Number.isFinite(rewardCoinsNum) ||
-      !Number.isFinite(maxNum) ||
-      maxNum <= 0
+      (!isEscrowLocked &&
+        (!editForm.reward.trim() ||
+          !Number.isFinite(rewardCoinsNum) ||
+          !Number.isFinite(maxNum) ||
+          maxNum <= 0))
     ) {
       pushToast({
         variant: 'error',
@@ -480,7 +486,10 @@ export function TasksPage() {
       return;
     }
 
-    if (!Number.isInteger(rewardCoinsNum) || rewardCoinsNum < 1 || rewardCoinsNum > 100000) {
+    if (
+      !isEscrowLocked &&
+      (!Number.isInteger(rewardCoinsNum) || rewardCoinsNum < 1 || rewardCoinsNum > 100000)
+    ) {
       pushToast({
         variant: 'error',
         title: 'Invalid task reward',
@@ -496,7 +505,7 @@ export function TasksPage() {
     }
 
     let normalizedChatId: string | null = null;
-    if (editForm.verificationType === 'auto_telegram_join') {
+    if (!isEscrowLocked && editForm.verificationType === 'auto_telegram_join') {
       const chatValidation = validateTelegramChatId(editForm.verificationChatId);
       if (!chatValidation.valid || !chatValidation.normalized) {
         setEditChatIdError(chatValidation.error ?? 'Invalid Telegram Chat ID.');
@@ -514,15 +523,19 @@ export function TasksPage() {
         title: editForm.title.trim(),
         description: editForm.description.trim(),
         category: normalizeTaskCategory(editForm.category),
-        rewardCoins: rewardCoinsNum,
-        rewardUnit: 'coins',
-        maxCompletions: maxNum,
+        ...(isEscrowLocked
+          ? {}
+          : {
+              rewardCoins: rewardCoinsNum,
+              rewardUnit: 'coins' as const,
+              maxCompletions: maxNum,
+              verificationType: editForm.verificationType,
+              verificationChatId: normalizedChatId,
+            }),
         targetUrl: editForm.targetUrl.trim(),
         jobLength: parsedMinutes ?? (editForm.jobLength.trim() || undefined),
         proofInstructions: editForm.proofInstructions.trim() || undefined,
         allowedCountries: countriesCheck.countries,
-        verificationType: editForm.verificationType,
-        verificationChatId: normalizedChatId,
         status: editForm.status,
       });
       pushToast({
@@ -748,10 +761,23 @@ export function TasksPage() {
                     const completedCount = getTaskCompletedCount(task);
                     const pct = Math.min(100, Math.round((completedCount / max) * 100));
                     const isAutoJoin = task.verification_type === 'auto_telegram_join';
+                    const isAdvTask = isAdvertiserTask(task);
                     return (
                       <tr key={task.id} className="hover:bg-slate-800/30">
                         <td className="px-5 py-3.5">
-                          <p className="font-medium text-slate-100">{task.title}</p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-medium text-slate-100">{task.title}</p>
+                            {isAdvTask ? (
+                              <span className="inline-flex items-center gap-1 rounded border border-indigo-500/35 bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-300 whitespace-nowrap">
+                                <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                                <span>Advertiser Escrow</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center rounded border border-slate-700/80 bg-slate-800/70 px-2 py-0.5 text-[11px] font-medium text-slate-300 whitespace-nowrap">
+                                Platform Task
+                              </span>
+                            )}
+                          </div>
                           <p className="mt-0.5 max-w-md truncate text-xs text-slate-400">
                             {task.description}
                           </p>
@@ -871,13 +897,22 @@ export function TasksPage() {
                             {canManageTasks ? (
                               <button
                                 type="button"
-                                disabled={deletingTaskId === task.id}
+                                disabled={deletingTaskId === task.id || isAdvTask}
                                 onClick={() => {
+                                  if (isAdvTask) return;
                                   setDeleteError(null);
                                   setDeleteTarget(task);
                                 }}
-                                title="Permanently delete task"
-                                className="inline-flex items-center gap-1 rounded border border-red-500/35 bg-red-500/10 px-2 py-1 text-xs font-medium text-red-300 transition-colors hover:border-red-500/60 hover:bg-red-500/20 hover:text-red-200 disabled:opacity-50"
+                                title={
+                                  isAdvTask
+                                    ? 'Escrow-backed advertiser tasks must be paused or cancelled from Advertisers -> Campaigns.'
+                                    : 'Permanently delete task'
+                                }
+                                className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium transition-colors ${
+                                  isAdvTask
+                                    ? 'cursor-not-allowed border-slate-800 bg-slate-900/60 text-slate-600'
+                                    : 'border-red-500/35 bg-red-500/10 text-red-300 hover:border-red-500/60 hover:bg-red-500/20 hover:text-red-200 disabled:opacity-50'
+                                }`}
                               >
                                 <Trash2 className="h-3 w-3" />
                                 <span>Delete</span>
@@ -947,6 +982,7 @@ export function TasksPage() {
                       sub.task_reward_coins ??
                       sub.task?.reward_coins ??
                       Math.round(Number(sub.task_reward ?? sub.task?.reward ?? 0) * 1000);
+                    const isAdvSub = isAdvertiserTask(sub.task);
 
                     return (
                       <button
@@ -961,7 +997,14 @@ export function TasksPage() {
                         }`}
                       >
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-medium text-slate-100">{taskTitle}</p>
+                          <div className="flex items-center gap-2">
+                            <p className="truncate text-sm font-medium text-slate-100">{taskTitle}</p>
+                            {isAdvSub ? (
+                              <span className="inline-flex items-center rounded border border-indigo-500/35 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-300 whitespace-nowrap">
+                                Advertiser Task
+                              </span>
+                            ) : null}
+                          </div>
                           <p className="mt-0.5 text-xs text-slate-400">
                             {userLabel} · {formatDateTime(sub.created_at)}
                           </p>
@@ -992,9 +1035,16 @@ export function TasksPage() {
                 <div className="space-y-4">
                   <div className="flex items-start justify-between gap-3 border-b border-slate-800/80 pb-4">
                     <div>
-                      <h2 className="text-base font-semibold text-slate-100">
-                        {selectedSub.task_title || selectedSub.task?.title || 'Proof Review'}
-                      </h2>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-base font-semibold text-slate-100">
+                          {selectedSub.task_title || selectedSub.task?.title || 'Proof Review'}
+                        </h2>
+                        {isAdvertiserTask(selectedSub.task) ? (
+                          <span className="inline-flex items-center rounded border border-indigo-500/35 bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-300">
+                            Advertiser Task
+                          </span>
+                        ) : null}
+                      </div>
                       <p className="mt-1 text-xs text-slate-400">
                         Submitted {formatDateTime(selectedSub.created_at)} ·{' '}
                         <span className="font-mono font-semibold text-emerald-400">
@@ -1089,7 +1139,23 @@ export function TasksPage() {
                     )}
                   </div>
 
-                  {selectedSub.status === 'pending' ? (
+                  {isAdvertiserTask(selectedSub.task) ? (
+                    <div className="rounded-lg border border-indigo-500/35 bg-indigo-500/10 p-3.5 text-xs text-indigo-200">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-100">
+                          <Bot className="h-4 w-4 text-indigo-300" />
+                          <span>Managed by Advertiser Bot</span>
+                        </span>
+                        <span className="rounded border border-indigo-400/30 bg-indigo-500/20 px-2 py-0.5 text-[11px] font-medium text-indigo-200">
+                          Read-Only
+                        </span>
+                      </div>
+                      <p className="mt-1.5 text-indigo-200/85">
+                        Submissions for escrow-backed advertiser tasks are approved or rejected
+                        exclusively by the owning advertiser inside the Advertiser Bot.
+                      </p>
+                    </div>
+                  ) : selectedSub.status === 'pending' ? (
                     <div className="space-y-3 border-t border-slate-800/80 pt-4">
                       <div>
                         <label
@@ -1506,6 +1572,20 @@ export function TasksPage() {
         busy={editing}
       >
         <form onSubmit={(e) => void handleUpdateTask(e)} className="space-y-4">
+          {isAdvertiserTask(editTarget) ? (
+            <div className="rounded-lg border border-indigo-500/35 bg-indigo-500/10 p-3 text-xs text-indigo-200">
+              <div className="flex items-start gap-2">
+                <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-300" />
+                <p>
+                  <span className="font-semibold">Escrow-Backed Advertiser Task:</span> Reward, Max
+                  Completions, and Verification Mode are locked to protect reserved funds. You can
+                  safely update copy, category, country targeting, URL, or status. To cancel and
+                  refund remaining escrow, use <span className="font-semibold">Advertisers → Campaigns</span>.
+                </p>
+              </div>
+            </div>
+          ) : null}
+
           <div>
             <label htmlFor="edit-task-title" className="mb-1 block text-xs font-medium text-slate-300">
               Task Title
@@ -1526,10 +1606,11 @@ export function TasksPage() {
                 htmlFor="edit-task-verification-mode"
                 className="mb-1 block text-xs font-medium text-slate-300"
               >
-                Verification Mode
+                Verification Mode {isAdvertiserTask(editTarget) ? '(Locked)' : ''}
               </label>
               <select
                 id="edit-task-verification-mode"
+                disabled={isAdvertiserTask(editTarget)}
                 value={editForm.verificationType}
                 onChange={(e) => {
                   setEditChatIdError(null);
@@ -1538,7 +1619,7 @@ export function TasksPage() {
                     verificationType: e.target.value as TaskVerificationType,
                   }));
                 }}
-                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
+                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 text-sm text-slate-100 focus:border-blue-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <option value="manual_screenshot">Manual Screenshot Review</option>
                 <option value="auto_telegram_join">Instant Telegram Bot Join Check</option>
@@ -1573,11 +1654,12 @@ export function TasksPage() {
                 htmlFor="edit-task-chat-id"
                 className="block text-xs font-medium text-emerald-300"
               >
-                Telegram Channel / Group ID
+                Telegram Channel / Group ID {isAdvertiserTask(editTarget) ? '(Locked)' : ''}
               </label>
               <input
                 id="edit-task-chat-id"
                 required
+                disabled={isAdvertiserTask(editTarget)}
                 type="text"
                 value={editForm.verificationChatId}
                 onChange={(e) => {
@@ -1585,7 +1667,7 @@ export function TasksPage() {
                   if (editChatIdError) setEditChatIdError(null);
                 }}
                 placeholder="@PayvoraCommunity or -1001234567890"
-                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
               />
               {editChatIdError ? <p className="text-xs text-red-400">{editChatIdError}</p> : null}
             </div>
@@ -1633,18 +1715,19 @@ export function TasksPage() {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label htmlFor="edit-task-reward" className="mb-1 block text-xs font-medium text-slate-300">
-                Reward (Coins)
+                Reward (Coins) {isAdvertiserTask(editTarget) ? '(Escrow Locked)' : ''}
               </label>
               <input
                 id="edit-task-reward"
                 required
+                disabled={isAdvertiserTask(editTarget)}
                 type="number"
                 step="1"
                 min="1"
                 max="100000"
                 value={editForm.reward}
                 onChange={(e) => setEditForm((p) => ({ ...p, reward: e.target.value }))}
-                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
+                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100 focus:border-blue-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
               />
               <p className="mt-1 text-[11px] text-slate-400">
                 1 – 100,000 Coins (1,000 Coins = $1 · {formatUsd(coinsToUsd(editForm.reward))})
@@ -1652,16 +1735,17 @@ export function TasksPage() {
             </div>
             <div>
               <label htmlFor="edit-task-max" className="mb-1 block text-xs font-medium text-slate-300">
-                Max Completions
+                Max Completions {isAdvertiserTask(editTarget) ? '(Escrow Locked)' : ''}
               </label>
               <input
                 id="edit-task-max"
                 required
+                disabled={isAdvertiserTask(editTarget)}
                 type="number"
                 min="1"
                 value={editForm.maxCompletions}
                 onChange={(e) => setEditForm((p) => ({ ...p, maxCompletions: e.target.value }))}
-                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
+                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100 focus:border-blue-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
               />
             </div>
           </div>

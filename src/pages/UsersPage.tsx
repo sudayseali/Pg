@@ -4,6 +4,7 @@ import {
   ArrowRight,
   DollarSign,
   Eye,
+  KeyRound,
   Search,
   ShieldAlert,
   UserCheck,
@@ -87,6 +88,11 @@ export function UsersPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<UserDetailTab>('profile');
+
+  // Revoke sessions modal
+  const [revokeTarget, setRevokeTarget] = useState<AppUser | null>(null);
+  const [revokeReason, setRevokeReason] = useState('');
+  const [revokingSessions, setRevokingSessions] = useState(false);
 
   const loadUsers = useCallback(async () => {
     if (!canManageUsers && !canManageBalances) return;
@@ -236,6 +242,35 @@ export function UsersPage() {
     }
   }
 
+  async function handleRevokeSessions(e: React.FormEvent) {
+    e.preventDefault();
+    if (!revokeTarget || revokingSessions || !canManageUsers) return;
+    setRevokingSessions(true);
+    try {
+      const res = await adminApi.revokeUserSessions({
+        userId: revokeTarget.id,
+        reason: revokeReason.trim() || undefined,
+      });
+      pushToast({
+        variant: 'success',
+        title: 'User sessions revoked',
+        description:
+          res.message ||
+          `Invalidated all active Telegram Mini App JWT sessions (token version ${res.token_version}).`,
+      });
+      setRevokeTarget(null);
+      setRevokeReason('');
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Failed to revoke sessions',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setRevokingSessions(false);
+    }
+  }
+
   const profileUser = detailData?.user ?? detailUser;
 
   return (
@@ -366,30 +401,44 @@ export function UsersPage() {
                           </button>
                         ) : null}
                         {canManageUsers ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setStatusTarget(u);
-                              setStatusReason('');
-                            }}
-                            className={`inline-flex items-center gap-1 rounded border px-2.5 py-1.5 text-xs font-medium ${
-                              u.status === 'active'
-                                ? 'border-red-500/40 bg-red-500/10 text-red-300 hover:bg-red-500/20'
-                                : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
-                            }`}
-                          >
-                            {u.status === 'active' ? (
-                              <>
-                                <ShieldAlert className="h-3.5 w-3.5" />
-                                <span>Suspend</span>
-                              </>
-                            ) : (
-                              <>
-                                <UserCheck className="h-3.5 w-3.5" />
-                                <span>Activate</span>
-                              </>
-                            )}
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRevokeTarget(u);
+                                setRevokeReason('');
+                              }}
+                              title="Force invalidate all active Mini App JWT sessions"
+                              className="inline-flex items-center gap-1 rounded border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-500/20"
+                            >
+                              <KeyRound className="h-3.5 w-3.5" />
+                              <span>Revoke Sessions</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setStatusTarget(u);
+                                setStatusReason('');
+                              }}
+                              className={`inline-flex items-center gap-1 rounded border px-2.5 py-1.5 text-xs font-medium ${
+                                u.status === 'active'
+                                  ? 'border-red-500/40 bg-red-500/10 text-red-300 hover:bg-red-500/20'
+                                  : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                              }`}
+                            >
+                              {u.status === 'active' ? (
+                                <>
+                                  <ShieldAlert className="h-3.5 w-3.5" />
+                                  <span>Suspend</span>
+                                </>
+                              ) : (
+                                <>
+                                  <UserCheck className="h-3.5 w-3.5" />
+                                  <span>Activate</span>
+                                </>
+                              )}
+                            </button>
+                          </>
                         ) : null}
                       </div>
                     </td>
@@ -554,8 +603,24 @@ export function UsersPage() {
                   ) : null}
                 </div>
 
-                {canViewTransactions ? (
-                  <div className="flex justify-end">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  {canManageUsers ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRevokeTarget(profileUser);
+                        setRevokeReason('');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-500/20"
+                    >
+                      <KeyRound className="h-3.5 w-3.5" />
+                      <span>Revoke Active JWT Sessions</span>
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+
+                  {canViewTransactions ? (
                     <Link
                       to={`/transactions?userId=${encodeURIComponent(profileUser.id)}`}
                       className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-400 hover:text-blue-300"
@@ -563,8 +628,8 @@ export function UsersPage() {
                       <span>Open full ledger for this user</span>
                       <ArrowRight className="h-3.5 w-3.5" />
                     </Link>
-                  </div>
-                ) : null}
+                  ) : null}
+                </div>
               </div>
             ) : null}
 
@@ -990,6 +1055,70 @@ export function UsersPage() {
             </button>
           </div>
         </div>
+      </Modal>
+
+      {/* Force Session Revocation Modal */}
+      <Modal
+        open={Boolean(revokeTarget)}
+        title="Revoke User JWT Sessions"
+        subtitle={
+          revokeTarget
+            ? `${revokeTarget.username ? `@${revokeTarget.username}` : revokeTarget.first_name || revokeTarget.id}`
+            : undefined
+        }
+        onClose={() => {
+          if (!revokingSessions) {
+            setRevokeTarget(null);
+            setRevokeReason('');
+          }
+        }}
+        busy={revokingSessions}
+      >
+        <form onSubmit={(e) => void handleRevokeSessions(e)} className="space-y-4">
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-200">
+            This increments the user&apos;s <span className="font-mono">token_version</span> and
+            immediately invalidates every active Telegram Mini App session token across all devices.
+          </div>
+
+          <div>
+            <label
+              htmlFor="revoke-sessions-reason"
+              className="mb-1.5 block text-xs font-medium text-slate-300"
+            >
+              Audit Reason (Optional)
+            </label>
+            <textarea
+              id="revoke-sessions-reason"
+              rows={2}
+              value={revokeReason}
+              onChange={(e) => setRevokeReason(e.target.value)}
+              placeholder="Suspected compromised Telegram session or security escalation"
+              className="w-full rounded-lg border border-slate-800 bg-[#060913] p-3 text-sm text-slate-100"
+            />
+          </div>
+
+          <div className="flex justify-end gap-3 pt-1">
+            <button
+              type="button"
+              disabled={revokingSessions}
+              onClick={() => {
+                setRevokeTarget(null);
+                setRevokeReason('');
+              }}
+              className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={revokingSessions}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              <span>{revokingSessions ? 'Revoking...' : 'Revoke All Sessions'}</span>
+            </button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

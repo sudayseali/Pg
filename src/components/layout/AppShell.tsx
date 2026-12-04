@@ -11,6 +11,7 @@ import {
   Layers,
   LayoutDashboard,
   LogOut,
+  Megaphone,
   Menu,
   MessageSquare,
   RefreshCw,
@@ -104,6 +105,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           icon: Layers,
           badge: openDisputesCount,
         },
+        { path: '/advertisers', label: 'Advertisers', icon: Megaphone },
         { path: '/users', label: 'Users & Wallets', icon: Users },
         {
           path: '/support',

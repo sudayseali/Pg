@@ -2,10 +2,19 @@ import { SUPABASE_ANON_KEY, SUPABASE_URL, supabase } from './supabase';
 import { StructuredApiError, unwrapAdminApiResponse } from './formatters';
 import type {
   AdminTeamMember,
+  AdvertiserAnalytics,
+  AdvertiserCampaignRecord,
+  AdvertiserCampaignStatus,
+  AdvertiserDetailsResponse,
+  AdvertiserRecord,
+  AdvertiserReviewLog,
+  AdvertiserStatus,
+  AdvertiserSubmissionRecord,
   AntiFraudConfig,
   AntiFraudResponse,
   ApiEnvelope,
   AppSettingItem,
+  DepositInvoice,
   GetAdminDataResponse,
   MicroTask,
   OfferAnalytics,
@@ -14,6 +23,7 @@ import type {
   OfferDispute,
   OfferProvider,
   OfferProvidersResponse,
+  PaginatedAdvertisersResponse,
   PaginatedAuditLogsResponse,
   PaginatedOffersResponse,
   PaginatedSubmissionsResponse,
@@ -21,7 +31,10 @@ import type {
   PaginatedTransactionsResponse,
   PaginatedUsersResponse,
   PaginatedWithdrawalsResponse,
+  PaymentReconciliationLog,
+  PaymentWebhookLog,
   ProviderSyncLog,
+  RevokeUserSessionsResponse,
   SupportMessage,
   SupportMessageStatus,
   UserDetailsResponse,
@@ -162,6 +175,9 @@ export const adminApi = {
     reason: string;
     idempotencyKey: string;
   }) => callAdminApi<{ balance?: number; transaction?: unknown }>('adjust_user_balance', params),
+
+  revokeUserSessions: (params: { userId: string; reason?: string }) =>
+    callAdminApi<RevokeUserSessionsResponse>('revoke_user_sessions', params),
 
   // C. Withdrawals & Transactions Ledger
   getTransactions: (params: {
@@ -366,4 +382,58 @@ export const adminApi = {
       'delete_support_message',
       params,
     ),
+
+  // I. Advertiser Ecosystem & Escrow Operations
+  getAdvertiserAnalytics: () =>
+    callAdminApi<{ analytics: AdvertiserAnalytics }>('get_advertiser_analytics'),
+
+  getAdvertisers: (params: {
+    page: number;
+    limit: number;
+    status?: 'all' | AdvertiserStatus;
+    search?: string;
+  }) => callAdminApi<PaginatedAdvertisersResponse>('get_advertisers', params),
+
+  getAdvertiserDetails: (params: { advertiserId: string }) =>
+    callAdminApi<AdvertiserDetailsResponse>('get_advertiser_details', params),
+
+  updateAdvertiserStatus: (params: {
+    advertiserId: string;
+    status: AdvertiserStatus;
+    reason?: string;
+  }) => callAdminApi<{ advertiser: AdvertiserRecord }>('update_advertiser_status', params),
+
+  getAdvertiserCampaigns: (params?: { status?: 'all' | AdvertiserCampaignStatus }) =>
+    callAdminApi<{ campaigns: AdvertiserCampaignRecord[] }>(
+      'get_advertiser_campaigns',
+      params ?? {},
+    ),
+
+  updateAdvertiserCampaignStatus: (params: {
+    campaignId: string;
+    status: 'active' | 'paused' | 'cancelled' | 'suspended';
+    reason?: string;
+  }) =>
+    callAdminApi<{ success?: boolean; refunded_amount?: number; campaign?: AdvertiserCampaignRecord }>(
+      'update_advertiser_campaign_status',
+      params,
+    ),
+
+  getAdvertiserDeposits: (params?: {
+    status?: string;
+    provider?: 'all' | 'nowpayments' | 'faucetpay';
+  }) =>
+    callAdminApi<{
+      invoices: DepositInvoice[];
+      reconciliations: PaymentReconciliationLog[];
+    }>('get_advertiser_deposits', params ?? {}),
+
+  getAdvertiserSubmissions: () =>
+    callAdminApi<{
+      submissions: AdvertiserSubmissionRecord[];
+      reviews: AdvertiserReviewLog[];
+    }>('get_advertiser_submissions'),
+
+  getPaymentWebhookLogs: () =>
+    callAdminApi<{ webhookLogs: PaymentWebhookLog[] }>('get_payment_webhook_logs'),
 };

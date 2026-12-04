@@ -9,6 +9,7 @@ import { WithdrawalsPage } from './pages/WithdrawalsPage';
 import { TransactionsPage } from './pages/TransactionsPage';
 import { TasksPage } from './pages/TasksPage';
 import { OffersPage } from './pages/OffersPage';
+import { AdvertisersPage } from './pages/AdvertisersPage';
 import { UsersPage } from './pages/UsersPage';
 import { SupportPage } from './pages/SupportPage';
 import { SecurityPage } from './pages/SecurityPage';
@@ -81,6 +82,14 @@ export default function App() {
               element={
                 <ProtectedShell>
                   <OffersPage />
+                </ProtectedShell>
+              }
+            />
+            <Route
+              path="/advertisers"
+              element={
+                <ProtectedShell>
+                  <AdvertisersPage />
                 </ProtectedShell>
               }
             />

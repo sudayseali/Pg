@@ -8,6 +8,7 @@ import {
   Coins,
   Gift,
   Layers,
+  Megaphone,
   MousePointerClick,
   Play,
   RefreshCw,
@@ -19,7 +20,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { adminApi } from '../lib/adminApi';
-import { hasPermission } from '../lib/rbac';
+import { canAccessRoute, hasPermission } from '../lib/rbac';
 import {
   type ActivityWindow,
   buildActivitySeriesFromDaily,
@@ -38,7 +39,7 @@ import {
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { KpiGridSkeleton, TableSkeleton } from '../components/ui/Skeletons';
 import { PlatformActivityChart } from '../components/dashboard/PlatformActivityChart';
-import type { OfferAnalytics } from '../types/admin';
+import type { AdvertiserAnalytics, OfferAnalytics } from '../types/admin';
 
 function KpiSparkline({
   values,
@@ -90,12 +91,17 @@ export function OverviewPage() {
     openSupportCount,
     loading: authLoading,
   } = useAuth();
+  const canViewDashboard = hasPermission(admin?.role, 'view_dashboard');
   const canManageSupport = hasPermission(admin?.role, 'manage_support');
   const canViewTransactions = hasPermission(admin?.role, 'view_transactions');
+  const canAccessAdvertisers = canAccessRoute(admin?.role, '/advertisers');
   const [timeframe, setTimeframe] = useState<ActivityWindow>('14D');
   const [offerAnalytics, setOfferAnalytics] = useState<OfferAnalytics | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(true);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
+  const [advertiserAnalytics, setAdvertiserAnalytics] = useState<AdvertiserAnalytics | null>(null);
+  const [advAnalyticsLoading, setAdvAnalyticsLoading] = useState(true);
+  const [advAnalyticsError, setAdvAnalyticsError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -115,11 +121,33 @@ export function OverviewPage() {
         if (active) setAnalyticsLoading(false);
       }
     }
-    void loadOfferSummary();
+
+    async function loadAdvertiserSummary() {
+      if (!canViewDashboard) {
+        if (active) setAdvAnalyticsLoading(false);
+        return;
+      }
+      setAdvAnalyticsLoading(true);
+      setAdvAnalyticsError(null);
+      try {
+        const res = await adminApi.getAdvertiserAnalytics();
+        if (active) setAdvertiserAnalytics(res.analytics);
+      } catch (err) {
+        if (active) {
+          setAdvAnalyticsError(
+            err instanceof Error ? err.message : 'Unable to load advertiser analytics.',
+          );
+        }
+      } finally {
+        if (active) setAdvAnalyticsLoading(false);
+      }
+    }
+
+    void Promise.all([loadOfferSummary(), loadAdvertiserSummary()]);
     return () => {
       active = false;
     };
-  }, []);
+  }, [canViewDashboard]);
 
   const activitySeries = useMemo(
     () =>
@@ -530,6 +558,115 @@ export function OverviewPage() {
           </div>
         ) : null}
       </section>
+
+      {/* Advertiser Escrow & Bot Summary */}
+      {canViewDashboard ? (
+        <section
+          aria-label="Advertiser Escrow Summary"
+          className="fintech-card rounded-2xl p-5 sm:p-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-indigo-500/30 bg-indigo-500/15 text-indigo-300">
+                <Megaphone className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <div>
+                <h2 className="text-base font-semibold tracking-tight text-slate-50">
+                  Advertiser Escrow & Bot Summary
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Self-serve Advertiser Bot wallets, escrow reserves, deposits, and discrepancies
+                </p>
+              </div>
+            </div>
+
+            {canAccessAdvertisers ? (
+              <Link
+                to="/advertisers"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-400 transition-colors hover:text-blue-300 whitespace-nowrap"
+              >
+                <span>Open Advertisers</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            ) : null}
+          </div>
+
+          {advAnalyticsLoading ? (
+            <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} className="h-14 animate-pulse rounded-lg bg-slate-800/60" />
+              ))}
+            </div>
+          ) : advAnalyticsError ? (
+            <div className="mt-4 flex items-center gap-2 text-xs text-amber-300">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>{advAnalyticsError}</span>
+            </div>
+          ) : advertiserAnalytics ? (
+            <div className="mt-5 grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-5">
+              <div>
+                <p className="text-xs text-slate-400">Total Advertisers</p>
+                <p className="mt-1 font-mono text-lg font-bold tabular-nums text-slate-50">
+                  {formatNumber(advertiserAnalytics.totalAdvertisers)}
+                </p>
+                <p className="text-[11px] text-slate-500">Registered sponsors</p>
+              </div>
+
+              <div>
+                <p className="text-xs text-slate-400">Active Campaigns</p>
+                <p className="mt-1 font-mono text-lg font-bold tabular-nums text-sky-400">
+                  {formatNumber(advertiserAnalytics.activeCampaigns)}
+                </p>
+                <p className="text-[11px] text-slate-500">Live escrow jobs</p>
+              </div>
+
+              <div>
+                <p className="text-xs text-slate-400">Escrow Reserved</p>
+                <p className="mt-1 font-mono text-lg font-bold tabular-nums text-indigo-300">
+                  {formatUsd(advertiserAnalytics.totalReservedUsd)}
+                </p>
+                <p className="font-mono text-[11px] tabular-nums text-amber-300/90">
+                  {formatCoins(usdToCoins(advertiserAnalytics.totalReservedUsd))}
+                </p>
+              </div>
+
+              <div>
+                <p className="text-xs text-slate-400">Total Deposited</p>
+                <p className="mt-1 font-mono text-lg font-bold tabular-nums text-emerald-400">
+                  {formatUsd(advertiserAnalytics.totalDepositedUsd)}
+                </p>
+                <p className="font-mono text-[11px] tabular-nums text-slate-500">
+                  Spent: {formatUsd(advertiserAnalytics.totalSpentUsd)}
+                </p>
+              </div>
+
+              <div>
+                <p className="text-xs text-slate-400">Payment Discrepancies</p>
+                <div className="mt-1 flex items-center gap-2">
+                  <p
+                    className={`font-mono text-lg font-bold tabular-nums ${
+                      advertiserAnalytics.unresolvedDiscrepancies > 0
+                        ? 'text-amber-300'
+                        : 'text-emerald-400'
+                    }`}
+                  >
+                    {formatNumber(advertiserAnalytics.unresolvedDiscrepancies)}
+                  </p>
+                  {advertiserAnalytics.unresolvedDiscrepancies > 0 && canAccessAdvertisers ? (
+                    <Link
+                      to="/advertisers"
+                      className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 hover:bg-amber-500/25"
+                    >
+                      Audit
+                    </Link>
+                  ) : null}
+                </div>
+                <p className="text-[11px] text-slate-500">Unresolved logs</p>
+              </div>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
       {/* Recent Transactions Ledger Table */}
       {canViewTransactions ? (

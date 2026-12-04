@@ -75,6 +75,17 @@ export const ROUTE_RULES: NavRouteRule[] = [
     label: 'Offers Marketplace',
     requiredAny: ['view_dashboard', 'manage_settings', 'review_submissions'],
   },
+  {
+    path: '/advertisers',
+    label: 'Advertisers',
+    requiredAny: [
+      'manage_users',
+      'manage_tasks',
+      'view_transactions',
+      'review_submissions',
+      'view_audit_logs',
+    ],
+  },
   { path: '/users', label: 'Users & Wallets', requiredAny: ['manage_users', 'manage_balances'] },
   { path: '/support', label: 'Support Messages', requiredAny: ['manage_support'] },
   { path: '/security', label: 'Anti-Fraud & VPN', requiredAny: ['manage_settings'] },
@@ -114,3 +125,23 @@ export function canModifyAdmin(
 
   return { allowed: true };
 }
+
+export type AdvertiserTabId =
+  | 'advertisers'
+  | 'campaigns'
+  | 'deposits'
+  | 'submissions'
+  | 'webhooks';
+
+export function getVisibleAdvertiserTabs(
+  role: AdminRole | undefined | null,
+): AdvertiserTabId[] {
+  const tabs: AdvertiserTabId[] = [];
+  if (hasPermission(role, 'manage_users')) tabs.push('advertisers');
+  if (hasPermission(role, 'manage_tasks')) tabs.push('campaigns');
+  if (hasPermission(role, 'view_transactions')) tabs.push('deposits');
+  if (hasPermission(role, 'review_submissions')) tabs.push('submissions');
+  if (hasPermission(role, 'view_audit_logs')) tabs.push('webhooks');
+  return tabs;
+}
+

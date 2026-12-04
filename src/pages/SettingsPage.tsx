@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { adminApi } from '../lib/adminApi';
 import { hasPermission } from '../lib/rbac';
-import { formatDateTime } from '../lib/formatters';
+import { formatCoins, formatDateTime, usdToCoins } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
 import { Modal } from '../components/ui/Modal';
 import { TableSkeleton } from '../components/ui/Skeletons';
@@ -16,6 +16,7 @@ const STRUCTURED_SETTING_KEYS = new Set([
   'daily_checkin_config',
   'maintenance_mode',
   'anti_fraud_config',
+  'advertiser_bot_config',
 ]);
 
 const PAYOUT_METHODS = [
@@ -416,6 +417,9 @@ export function SettingsPage() {
               }
               className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
             />
+            <p className="mt-1 text-[11px] text-slate-400">
+              1,000 Coins = $1.00 USD · Eq: {formatCoins(usdToCoins(Number(obj.reward_usd ?? 0)))}
+            </p>
           </div>
           <div>
             <label htmlFor="set-checkin-pts" className="mb-1 block font-medium text-slate-300">
@@ -541,6 +545,242 @@ export function SettingsPage() {
                 />
               </label>
             ))}
+          </div>
+        </div>
+      );
+    }
+
+    if (item.key === 'advertiser_bot_config') {
+      const minTaskUsd = Number(obj.min_task_reward_usd ?? 0.001);
+      const maxTaskUsd = Number(obj.max_task_reward_usd ?? 10);
+      return (
+        <div className="space-y-3 rounded-lg border border-slate-800 bg-[#060913] p-4 text-xs">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <label htmlFor="set-adv-fee" className="mb-1 block font-medium text-slate-300">
+                Platform Fee (%)
+              </label>
+              <input
+                id="set-adv-fee"
+                type="number"
+                min="0"
+                max="50"
+                step="0.5"
+                value={Number(obj.platform_fee_percent ?? 10)}
+                onChange={(e) =>
+                  updateStructuredField(
+                    item.key,
+                    'platform_fee_percent',
+                    Math.min(50, Math.max(0, Number.parseFloat(e.target.value) || 0)),
+                  )
+                }
+                className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+              />
+              <p className="mt-1 text-[11px] text-slate-400">Allowed: 0% – 50%</p>
+            </div>
+            <div>
+              <label htmlFor="set-adv-mindep" className="mb-1 block font-medium text-slate-300">
+                Min Deposit (USD)
+              </label>
+              <input
+                id="set-adv-mindep"
+                type="number"
+                min="0.5"
+                step="0.5"
+                value={Number(obj.min_deposit_usd ?? 1)}
+                onChange={(e) =>
+                  updateStructuredField(
+                    item.key,
+                    'min_deposit_usd',
+                    Number.parseFloat(e.target.value) || 0.5,
+                  )
+                }
+                className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+              />
+              <p className="mt-1 text-[11px] text-slate-400">Minimum $0.50</p>
+            </div>
+            <div>
+              <label htmlFor="set-adv-maxdep" className="mb-1 block font-medium text-slate-300">
+                Max Deposit (USD)
+              </label>
+              <input
+                id="set-adv-maxdep"
+                type="number"
+                min="1"
+                step="1"
+                value={Number(obj.max_deposit_usd ?? 5000)}
+                onChange={(e) =>
+                  updateStructuredField(
+                    item.key,
+                    'max_deposit_usd',
+                    Number.parseFloat(e.target.value) || 1,
+                  )
+                }
+                className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="set-adv-minreward" className="mb-1 block font-medium text-slate-300">
+                Min Task Reward (USD)
+              </label>
+              <input
+                id="set-adv-minreward"
+                type="number"
+                min="0.001"
+                step="0.001"
+                value={minTaskUsd}
+                onChange={(e) =>
+                  updateStructuredField(
+                    item.key,
+                    'min_task_reward_usd',
+                    Number.parseFloat(e.target.value) || 0.001,
+                  )
+                }
+                className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+              />
+              <p className="mt-1 text-[11px] text-amber-300/90">
+                Eq: {formatCoins(usdToCoins(minTaskUsd))}
+              </p>
+            </div>
+            <div>
+              <label htmlFor="set-adv-maxreward" className="mb-1 block font-medium text-slate-300">
+                Max Task Reward (USD)
+              </label>
+              <input
+                id="set-adv-maxreward"
+                type="number"
+                min="0.001"
+                step="0.001"
+                value={maxTaskUsd}
+                onChange={(e) =>
+                  updateStructuredField(
+                    item.key,
+                    'max_task_reward_usd',
+                    Number.parseFloat(e.target.value) || 0.001,
+                  )
+                }
+                className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+              />
+              <p className="mt-1 text-[11px] text-amber-300/90">
+                Eq: {formatCoins(usdToCoins(maxTaskUsd))}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <label htmlFor="set-adv-minslots" className="mb-1 block font-medium text-slate-300">
+                Min Task Slots
+              </label>
+              <input
+                id="set-adv-minslots"
+                type="number"
+                min="1"
+                step="1"
+                value={Number(obj.min_task_slots ?? 10)}
+                onChange={(e) =>
+                  updateStructuredField(
+                    item.key,
+                    'min_task_slots',
+                    Number.parseInt(e.target.value, 10) || 1,
+                  )
+                }
+                className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+              />
+            </div>
+            <div>
+              <label htmlFor="set-adv-maxslots" className="mb-1 block font-medium text-slate-300">
+                Max Task Slots
+              </label>
+              <input
+                id="set-adv-maxslots"
+                type="number"
+                min="1"
+                step="1"
+                value={Number(obj.max_task_slots ?? 10000)}
+                onChange={(e) =>
+                  updateStructuredField(
+                    item.key,
+                    'max_task_slots',
+                    Number.parseInt(e.target.value, 10) || 1,
+                  )
+                }
+                className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+              />
+            </div>
+            <div>
+              <label htmlFor="set-adv-underpay" className="mb-1 block font-medium text-slate-300">
+                Underpayment Tolerance (%)
+              </label>
+              <input
+                id="set-adv-underpay"
+                type="number"
+                min="0"
+                max="20"
+                step="0.5"
+                value={Number(obj.underpayment_tolerance_percent ?? 2)}
+                onChange={(e) =>
+                  updateStructuredField(
+                    item.key,
+                    'underpayment_tolerance_percent',
+                    Number.parseFloat(e.target.value) || 0,
+                  )
+                }
+                className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <label htmlFor="set-adv-expiry" className="mb-1 block font-medium text-slate-300">
+                Invoice Expiry (Minutes)
+              </label>
+              <input
+                id="set-adv-expiry"
+                type="number"
+                min="5"
+                step="5"
+                value={Number(obj.invoice_expiry_minutes ?? 60)}
+                onChange={(e) =>
+                  updateStructuredField(
+                    item.key,
+                    'invoice_expiry_minutes',
+                    Number.parseInt(e.target.value, 10) || 5,
+                  )
+                }
+                className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+              />
+            </div>
+            <div>
+              <label htmlFor="set-adv-support" className="mb-1 block font-medium text-slate-300">
+                Support Handle
+              </label>
+              <input
+                id="set-adv-support"
+                type="text"
+                value={String(obj.support_handle ?? '@PayvoraSupport')}
+                onChange={(e) =>
+                  updateStructuredField(item.key, 'support_handle', e.target.value)
+                }
+                placeholder="@PayvoraSupport"
+                className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+              />
+            </div>
+            <label className="flex cursor-pointer items-center justify-between self-end rounded-lg border border-slate-800 bg-[#0B1120] px-3 py-2">
+              <span className="font-medium text-slate-200">Auto-Credit Overpayments</span>
+              <input
+                type="checkbox"
+                checked={Boolean(obj.auto_credit_overpayments)}
+                onChange={(e) =>
+                  updateStructuredField(item.key, 'auto_credit_overpayments', e.target.checked)
+                }
+                className="h-4 w-4 accent-blue-600"
+              />
+            </label>
           </div>
         </div>
       );
