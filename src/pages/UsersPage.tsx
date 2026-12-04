@@ -94,11 +94,6 @@ export function UsersPage() {
   const [revokeReason, setRevokeReason] = useState('');
   const [revokingSessions, setRevokingSessions] = useState(false);
 
-  // Revoke sessions modal
-  const [revokeTarget, setRevokeTarget] = useState<AppUser | null>(null);
-  const [revokeReason, setRevokeReason] = useState('');
-  const [revokingSessions, setRevokingSessions] = useState(false);
-
   const loadUsers = useCallback(async () => {
     if (!canManageUsers && !canManageBalances) return;
     setLoading(true);
