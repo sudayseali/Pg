@@ -197,6 +197,29 @@ export function getAdvertiserWalletMetrics(
   };
 }
 
+export function isAdvertiserTask(
+  task: { source_type?: string | null } | null | undefined,
+): boolean {
+  return (task?.source_type ?? '').trim().toLowerCase() === 'advertiser';
+}
+
+export function getAdvertiserWalletMetrics(
+  wallet: AdvertiserWallet | AdvertiserWallet[] | null | undefined,
+): {
+  available_balance: number;
+  reserved_balance: number;
+  total_deposited: number;
+  total_spent: number;
+} {
+  const row = Array.isArray(wallet) ? wallet[0] : wallet;
+  return {
+    available_balance: Number(row?.available_balance ?? 0) || 0,
+    reserved_balance: Number(row?.reserved_balance ?? 0) || 0,
+    total_deposited: Number(row?.total_deposited ?? 0) || 0,
+    total_spent: Number(row?.total_spent ?? 0) || 0,
+  };
+}
+
 export function validateTelegramChatId(chatIdRaw: string): {
   valid: boolean;
   normalized?: string;

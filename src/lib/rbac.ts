@@ -145,3 +145,23 @@ export function getVisibleAdvertiserTabs(
   return tabs;
 }
 
+
+export type AdvertiserTabId =
+  | 'advertisers'
+  | 'campaigns'
+  | 'deposits'
+  | 'submissions'
+  | 'webhooks';
+
+export function getVisibleAdvertiserTabs(
+  role: AdminRole | undefined | null,
+): AdvertiserTabId[] {
+  const tabs: AdvertiserTabId[] = [];
+  if (hasPermission(role, 'manage_users')) tabs.push('advertisers');
+  if (hasPermission(role, 'manage_tasks')) tabs.push('campaigns');
+  if (hasPermission(role, 'view_transactions')) tabs.push('deposits');
+  if (hasPermission(role, 'review_submissions')) tabs.push('submissions');
+  if (hasPermission(role, 'view_audit_logs')) tabs.push('webhooks');
+  return tabs;
+}
+

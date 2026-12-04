@@ -727,3 +727,218 @@ export interface PaymentWebhookLog {
   created_at: string;
 }
 
+
+// ==========================================
+// User Session Revocation
+// ==========================================
+
+export interface RevokeUserSessionsResponse {
+  message: string;
+  token_version: number;
+}
+
+// ==========================================
+// Advertiser Ecosystem Types
+// ==========================================
+
+export type AdvertiserStatus = 'active' | 'suspended' | 'pending_review';
+
+export type AdvertiserCampaignStatus =
+  | 'active'
+  | 'paused'
+  | 'completed'
+  | 'cancelled'
+  | 'flagged'
+  | 'suspended';
+
+export interface AdvertiserAnalytics {
+  totalAdvertisers: number;
+  activeCampaigns: number;
+  unresolvedDiscrepancies: number;
+  totalAvailableUsd: number;
+  totalReservedUsd: number;
+  totalDepositedUsd: number;
+  totalSpentUsd: number;
+}
+
+export interface AdvertiserWallet {
+  id?: string;
+  advertiser_id?: string;
+  available_balance: number;
+  reserved_balance: number;
+  total_deposited: number;
+  total_spent: number;
+  updated_at?: string;
+}
+
+export interface AdvertiserRecord {
+  id: string;
+  telegram_id: string | number;
+  username?: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
+  language_code?: string | null;
+  status: AdvertiserStatus;
+  fraud_flags?: string[] | Record<string, unknown> | null;
+  suspicion_note?: string | null;
+  created_at: string;
+  last_active_at?: string | null;
+  wallet?: AdvertiserWallet | AdvertiserWallet[] | null;
+}
+
+export interface PaginatedAdvertisersResponse {
+  advertisers: AdvertiserRecord[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+export interface AdvertiserLedgerEntry {
+  id: string;
+  advertiser_id?: string;
+  type: string;
+  amount: number;
+  balance_after?: number | null;
+  description?: string | null;
+  reference_id?: string | null;
+  created_at: string;
+}
+
+export interface DepositInvoice {
+  id: string;
+  advertiser_id?: string;
+  provider: 'nowpayments' | 'faucetpay' | string;
+  external_order_id?: string | null;
+  external_invoice_id?: string | null;
+  asset?: string | null;
+  network?: string | null;
+  expected_amount_usd?: number | null;
+  received_amount_usd?: number | null;
+  expected_amount_crypto?: number | null;
+  received_amount_crypto?: number | null;
+  tx_hash?: string | null;
+  status: string;
+  created_at: string;
+  paid_at?: string | null;
+  expires_at?: string | null;
+  advertiser?: {
+    id?: string;
+    username?: string | null;
+    first_name?: string | null;
+    telegram_id?: string | number | null;
+  } | null;
+}
+
+export interface PaymentReconciliationLog {
+  id: string;
+  invoice_id?: string | null;
+  advertiser_id?: string | null;
+  provider?: string | null;
+  discrepancy_type: string;
+  expected_usd?: number | null;
+  received_usd?: number | null;
+  expected_asset?: string | null;
+  received_asset?: string | null;
+  expected_network?: string | null;
+  received_network?: string | null;
+  details?: string | null;
+  resolved: boolean;
+  resolution_note?: string | null;
+  created_at: string;
+}
+
+export interface AdvertiserCampaignRecord {
+  id: string;
+  advertiser_id: string;
+  task_id?: string | null;
+  title?: string | null;
+  status: AdvertiserCampaignStatus;
+  total_budget_usd?: number;
+  reserved_usd?: number;
+  spent_usd?: number;
+  platform_fee_usd?: number;
+  reward_per_completion_usd?: number;
+  reward_per_completion_coins?: number | null;
+  max_completions?: number;
+  current_completions?: number;
+  flag_reason?: string | null;
+  created_at: string;
+  updated_at?: string | null;
+  advertiser?: {
+    id?: string;
+    telegram_id?: string | number | null;
+    username?: string | null;
+    first_name?: string | null;
+    status?: AdvertiserStatus;
+  } | null;
+  task?: MicroTask | null;
+}
+
+export interface AdvertiserNotificationRecord {
+  id: string;
+  advertiser_id?: string;
+  type?: string | null;
+  title?: string | null;
+  message: string;
+  delivered?: boolean;
+  created_at: string;
+}
+
+export interface AdvertiserDetailsResponse {
+  advertiser: AdvertiserRecord;
+  wallet: AdvertiserWallet | null;
+  ledger: AdvertiserLedgerEntry[];
+  invoices: DepositInvoice[];
+  campaigns: AdvertiserCampaignRecord[];
+  notifications: AdvertiserNotificationRecord[];
+}
+
+export interface AdvertiserReviewLog {
+  id: string;
+  submission_id?: string | null;
+  campaign_id?: string | null;
+  advertiser_id?: string | null;
+  decision: string;
+  reason?: string | null;
+  created_at: string;
+}
+
+export interface AdvertiserSubmissionRecord {
+  id: string;
+  task_id: string;
+  user_id: string;
+  status: 'pending' | 'approved' | 'rejected' | string;
+  proof_text?: string | null;
+  proof_data?: string | null;
+  proof_url?: string | null;
+  proof_signed_url?: string | null;
+  created_at: string;
+  reviewed_at?: string | null;
+  task?: (MicroTask & { advertiser?: { id?: string; username?: string | null; telegram_id?: string | number | null } | null }) | null;
+  user?: {
+    id?: string;
+    username?: string | null;
+    first_name?: string | null;
+    telegram_id?: string | number | null;
+  } | null;
+  advertiser?: {
+    id?: string;
+    username?: string | null;
+    first_name?: string | null;
+    telegram_id?: string | number | null;
+  } | null;
+}
+
+export interface PaymentWebhookLog {
+  id: string;
+  provider: string;
+  event_type?: string | null;
+  external_id?: string | null;
+  signature_valid: boolean | null;
+  http_status?: number | null;
+  verification_error?: string | null;
+  ip_address?: string | null;
+  payload_hash?: string | null;
+  created_at: string;
+}
+

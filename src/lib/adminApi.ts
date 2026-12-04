@@ -179,6 +179,9 @@ export const adminApi = {
   revokeUserSessions: (params: { userId: string; reason?: string }) =>
     callAdminApi<RevokeUserSessionsResponse>('revoke_user_sessions', params),
 
+  revokeUserSessions: (params: { userId: string; reason?: string }) =>
+    callAdminApi<RevokeUserSessionsResponse>('revoke_user_sessions', params),
+
   // C. Withdrawals & Transactions Ledger
   getTransactions: (params: {
     page: number;

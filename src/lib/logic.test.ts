@@ -447,4 +447,90 @@ test('RBAC: /advertisers route and tab visibility strictly enforce role permissi
 });
 
 
+test('Advertiser escrow task helpers detect source_type and normalize wallet arrays safely', () => {
+  assert.equal(isAdvertiserTask({ source_type: 'advertiser' }), true);
+  assert.equal(isAdvertiserTask({ source_type: ' ADVERTISER ' }), true);
+  assert.equal(isAdvertiserTask({ source_type: 'platform' }), false);
+  assert.equal(isAdvertiserTask({ source_type: 'admin' }), false);
+  assert.equal(isAdvertiserTask({}), false);
+  assert.equal(isAdvertiserTask(null), false);
+
+  assert.deepEqual(
+    getAdvertiserWalletMetrics({
+      available_balance: 15.5,
+      reserved_balance: 40,
+      total_deposited: 100,
+      total_spent: 44.5,
+    }),
+    {
+      available_balance: 15.5,
+      reserved_balance: 40,
+      total_deposited: 100,
+      total_spent: 44.5,
+    },
+  );
+
+  assert.deepEqual(
+    getAdvertiserWalletMetrics([
+      {
+        available_balance: 10.25,
+        reserved_balance: 25,
+        total_deposited: 50,
+        total_spent: 14.75,
+      },
+    ]),
+    {
+      available_balance: 10.25,
+      reserved_balance: 25,
+      total_deposited: 50,
+      total_spent: 14.75,
+    },
+  );
+
+  assert.deepEqual(getAdvertiserWalletMetrics(null), {
+    available_balance: 0,
+    reserved_balance: 0,
+    total_deposited: 0,
+    total_spent: 0,
+  });
+});
+
+test('RBAC: /advertisers route and tab visibility strictly enforce role permissions', () => {
+  assert.equal(canAccessRoute('super_admin', '/advertisers'), true);
+  assert.equal(canAccessRoute('admin', '/advertisers'), true);
+  assert.equal(canAccessRoute('finance_admin', '/advertisers'), true);
+  assert.equal(canAccessRoute('moderator', '/advertisers'), true);
+  assert.equal(canAccessRoute('support', '/advertisers'), true);
+  assert.equal(canAccessRoute(null, '/advertisers'), false);
+
+  assert.deepEqual(getVisibleAdvertiserTabs('super_admin'), [
+    'advertisers',
+    'campaigns',
+    'deposits',
+    'submissions',
+    'webhooks',
+  ]);
+  assert.deepEqual(getVisibleAdvertiserTabs('admin'), [
+    'advertisers',
+    'campaigns',
+    'deposits',
+    'submissions',
+    'webhooks',
+  ]);
+  assert.deepEqual(getVisibleAdvertiserTabs('finance_admin'), ['deposits', 'webhooks']);
+  assert.deepEqual(getVisibleAdvertiserTabs('finance'), ['deposits', 'webhooks']);
+  assert.deepEqual(getVisibleAdvertiserTabs('moderator'), [
+    'advertisers',
+    'campaigns',
+    'submissions',
+  ]);
+  assert.deepEqual(getVisibleAdvertiserTabs('support'), [
+    'advertisers',
+    'campaigns',
+    'submissions',
+  ]);
+  assert.deepEqual(getVisibleAdvertiserTabs(undefined), []);
+});
+
+
 
