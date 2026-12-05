@@ -245,6 +245,88 @@ export function TasksPage() {
     else void loadSubmissions();
   }, [subTab, loadTasks, loadSubmissions]);
 
+  const submitReviewDecision = useCallback(
+    async (decision: 'approved' | 'rejected') => {
+      if (!selectedSub || reviewing || isAdvertiserTask(selectedSub.task)) return;
+      if (selectedSub.status !== 'pending') return;
+      setReviewing(true);
+      try {
+        await adminApi.reviewSubmission({
+          submissionId: selectedSub.id,
+          decision,
+          comment: reviewComment.trim() || undefined,
+        });
+        pushToast({
+          variant: 'success',
+          title: decision === 'approved' ? 'Submission approved' : 'Submission rejected',
+          description:
+            decision === 'approved'
+              ? 'User credited (+10% referrer commission applied) and notified via Telegram.'
+              : 'User notified via Telegram.',
+        });
+        setReviewComment('');
+        await Promise.all([loadSubmissions(), refreshAdminData()]);
+      } catch (err) {
+        pushToast({
+          variant: 'error',
+          title: 'Review failed',
+          description: err instanceof Error ? err.message : undefined,
+        });
+      } finally {
+        setReviewing(false);
+      }
+    },
+    [selectedSub, reviewing, reviewComment, pushToast, loadSubmissions, refreshAdminData],
+  );
+
+  useEffect(() => {
+    if (
+      subTab !== 'submissions' ||
+      !canReviewSubmissions ||
+      !selectedSub ||
+      selectedSub.status !== 'pending' ||
+      isAdvertiserTask(selectedSub.task) ||
+      createOpen ||
+      Boolean(editTarget) ||
+      Boolean(deleteTarget)
+    ) {
+      return;
+    }
+
+    function onKeyDown(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === 'a') {
+        e.preventDefault();
+        void submitReviewDecision('approved');
+      } else if (key === 'r') {
+        e.preventDefault();
+        void submitReviewDecision('rejected');
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    subTab,
+    canReviewSubmissions,
+    selectedSub,
+    createOpen,
+    editTarget,
+    deleteTarget,
+    submitReviewDecision,
+  ]);
+
   if (!canManageTasks && !canReviewSubmissions) {
     return <AccessDenied role={admin?.role} required="Tasks & Proof Submissions" />;
   }
@@ -557,33 +639,7 @@ export function TasksPage() {
   }
 
   async function handleReview(decision: 'approved' | 'rejected') {
-    if (!selectedSub || reviewing) return;
-    setReviewing(true);
-    try {
-      await adminApi.reviewSubmission({
-        submissionId: selectedSub.id,
-        decision,
-        comment: reviewComment.trim() || undefined,
-      });
-      pushToast({
-        variant: 'success',
-        title: decision === 'approved' ? 'Submission approved' : 'Submission rejected',
-        description:
-          decision === 'approved'
-            ? 'User credited (+10% referrer commission applied) and notified via Telegram.'
-            : 'User notified via Telegram.',
-      });
-      setReviewComment('');
-      await Promise.all([loadSubmissions(), refreshAdminData()]);
-    } catch (err) {
-      pushToast({
-        variant: 'error',
-        title: 'Review failed',
-        description: err instanceof Error ? err.message : undefined,
-      });
-    } finally {
-      setReviewing(false);
-    }
+    await submitReviewDecision(decision);
   }
 
   const autoProof = parseAutoTelegramProof(selectedSub?.proof_text ?? selectedSub?.proof_data);
@@ -997,16 +1053,29 @@ export function TasksPage() {
                         }`}
                       >
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <p className="truncate text-sm font-medium text-slate-100">{taskTitle}</p>
                             {isAdvSub ? (
                               <span className="inline-flex items-center rounded border border-indigo-500/35 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-300 whitespace-nowrap">
                                 Advertiser Task
                               </span>
                             ) : null}
+                            {sub.is_duplicate_proof ? (
+                              <span className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 whitespace-nowrap">
+                                <AlertTriangle className="h-2.5 w-2.5" aria-hidden="true" />
+                                <span>
+                                  Reused Screenshot (×{sub.duplicate_hash_count ?? 2})
+                                </span>
+                              </span>
+                            ) : null}
                           </div>
                           <p className="mt-0.5 text-xs text-slate-400">
                             {userLabel} · {formatDateTime(sub.created_at)}
+                            {sub.proof_hash ? (
+                              <span className="ml-2 font-mono text-[10px] text-slate-500">
+                                #{sub.proof_hash.slice(0, 12)}
+                              </span>
+                            ) : null}
                           </p>
                         </div>
                         <div className="flex items-center gap-3 shrink-0">
@@ -1061,6 +1130,35 @@ export function TasksPage() {
                     </div>
                     <StatusBadge status={selectedSub.status} />
                   </div>
+
+                  {selectedSub.is_duplicate_proof ? (
+                    <div className="rounded-lg border border-amber-500/40 bg-amber-500/15 p-3 text-xs text-amber-200">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-amber-300">
+                          <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span>
+                            Reused Screenshot (×{selectedSub.duplicate_hash_count ?? 2})
+                          </span>
+                        </span>
+                        {selectedSub.proof_hash ? (
+                          <span className="rounded border border-amber-500/30 bg-black/30 px-2 py-0.5 font-mono text-[11px] text-amber-200">
+                            Hash: {selectedSub.proof_hash.slice(0, 12)}
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="mt-1 text-[11px] text-amber-200/85">
+                        This proof image hash matches multiple submissions. Verify carefully before
+                        approving.
+                      </p>
+                    </div>
+                  ) : selectedSub.proof_hash ? (
+                    <div className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-[#060913] px-3 py-1.5 text-[11px] text-slate-400">
+                      <span>Proof SHA Hash</span>
+                      <span className="font-mono text-slate-300">
+                        {selectedSub.proof_hash.slice(0, 12)}
+                      </span>
+                    </div>
+                  ) : null}
 
                   {/* Proof Media / Text */}
                   <div className="rounded-lg border border-slate-800 bg-[#060913] p-4">
@@ -1193,6 +1291,10 @@ export function TasksPage() {
                           <span>Reject Proof</span>
                         </button>
                       </div>
+                      <p className="text-center font-mono text-[11px] text-slate-500">
+                        Keyboard shortcuts: <span className="text-slate-300">A</span> Approve ·{' '}
+                        <span className="text-slate-300">R</span> Reject
+                      </p>
                     </div>
                   ) : selectedSub.admin_comment ? (
                     <div className="rounded-lg border border-slate-800 bg-[#060913] p-3 text-xs text-slate-300">

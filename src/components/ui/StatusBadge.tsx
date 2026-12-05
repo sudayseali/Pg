@@ -35,6 +35,13 @@ const STATUS_MAP: Record<string, { label: string; tone: Tone; icon: typeof Check
   reversed: { label: 'Reversed', tone: 'red', icon: XCircle },
   failed: { label: 'Failed', tone: 'red', icon: XCircle },
   error: { label: 'Error', tone: 'red', icon: XCircle },
+  credit_received: { label: 'Credited & Resolved', tone: 'emerald', icon: CheckCircle2 },
+  dismiss: { label: 'Dismissed', tone: 'slate', icon: PauseCircle },
+  system_sla: { label: '72h Auto-SLA', tone: 'blue', icon: Clock },
+  overdue: { label: 'Overdue', tone: 'red', icon: AlertTriangle },
+  healthy: { label: 'Configured', tone: 'emerald', icon: CheckCircle2 },
+  degraded: { label: 'Warning', tone: 'amber', icon: AlertTriangle },
+  unconfigured: { label: 'Missing Config', tone: 'red', icon: XCircle },
 };
 
 const TONE_CLASSES: Record<Tone, string> = {

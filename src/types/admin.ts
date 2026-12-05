@@ -70,11 +70,35 @@ export interface DailySeriesEntry {
   count: number;
 }
 
+export interface UnitEconomics {
+  userLiabilityUsd: number;
+  pendingWithdrawalsUsd: number;
+  advertiserEscrowAvailableUsd: number;
+  advertiserEscrowReservedUsd: number;
+  advertiserFeeRevenueUsd: number;
+  offerwallNetMarginUsd: number;
+  platformNetRevenueUsd: number;
+  stalePendingAdvertiserSubs?: number;
+}
+
+export interface TopEarnerRecord {
+  id: string;
+  telegram_id?: string | number | null;
+  username?: string | null;
+  first_name?: string | null;
+  wallet_balance: number;
+  total_earned: number;
+  status: 'active' | 'suspended' | string;
+}
+
 export interface GetAdminDataResponse {
   admin: AdminProfile;
   stats: DashboardStats;
   recentTransactions: RecentTransaction[];
   dailySeries?: DailySeriesEntry[];
+  unitEconomics?: UnitEconomics | null;
+  topEarners?: TopEarnerRecord[];
+  days?: number;
 }
 
 export interface PaginatedTransactionsResponse {
@@ -196,6 +220,9 @@ export interface TaskSubmission {
   proof_data?: string | null;
   proof_url?: string | null;
   proof_signed_url?: string | null;
+  proof_hash?: string | null;
+  is_duplicate_proof?: boolean;
+  duplicate_hash_count?: number;
   status: 'pending' | 'approved' | 'rejected';
   admin_comment?: string | null;
   created_at: string;
@@ -544,6 +571,8 @@ export interface AdvertiserAnalytics {
   totalReservedUsd: number;
   totalDepositedUsd: number;
   totalSpentUsd: number;
+  stalePendingSubmissions?: number;
+  slaHours?: number;
 }
 
 export interface AdvertiserWallet {
@@ -564,7 +593,7 @@ export interface AdvertiserRecord {
   last_name?: string | null;
   language_code?: string | null;
   status: AdvertiserStatus;
-  fraud_flags?: string[] | Record<string, unknown> | null;
+  fraud_flags?: number | null;
   suspicion_note?: string | null;
   created_at: string;
   last_active_at?: string | null;
@@ -628,6 +657,8 @@ export interface PaymentReconciliationLog {
   received_network?: string | null;
   details?: string | null;
   resolved: boolean;
+  policy_action?: string | null;
+  resolved_at?: string | null;
   resolution_note?: string | null;
   created_at: string;
 }
@@ -684,6 +715,7 @@ export interface AdvertiserReviewLog {
   campaign_id?: string | null;
   advertiser_id?: string | null;
   decision: string;
+  reviewer_type?: 'advertiser' | 'system_sla' | string;
   reason?: string | null;
   created_at: string;
 }
@@ -697,6 +729,12 @@ export interface AdvertiserSubmissionRecord {
   proof_data?: string | null;
   proof_url?: string | null;
   proof_signed_url?: string | null;
+  proof_hash?: string | null;
+  is_duplicate_proof?: boolean;
+  duplicate_hash_count?: number;
+  hours_pending?: number;
+  sla_remaining_hours?: number;
+  sla_overdue?: boolean;
   created_at: string;
   reviewed_at?: string | null;
   task?: (MicroTask & { advertiser?: { id?: string; username?: string | null; telegram_id?: string | number | null } | null }) | null;
@@ -725,5 +763,98 @@ export interface PaymentWebhookLog {
   ip_address?: string | null;
   payload_hash?: string | null;
   created_at: string;
+}
+
+// ==========================================
+// Fraud Radar & IP Cache Types
+// ==========================================
+
+export interface FraudClusterUser {
+  id: string;
+  username?: string | null;
+  telegram_id?: string | number | null;
+  status?: string | null;
+  wallet_balance?: number | null;
+}
+
+export interface SharedWalletCluster {
+  wallet_address: string;
+  user_count: number;
+  total_amount_usd: number;
+  users: FraudClusterUser[];
+}
+
+export interface ReusedProofCluster {
+  proof_hash: string;
+  user_count: number;
+  submission_count: number;
+  users: FraudClusterUser[];
+}
+
+export interface FlaggedIpCacheEntry {
+  ip_hash: string;
+  risk_score: number;
+  country_code?: string | null;
+  provider?: string | null;
+  reason?: string | null;
+  expires_at: string;
+}
+
+export interface FraudRadarResponse {
+  sharedWallets: SharedWalletCluster[];
+  reusedProofs: ReusedProofCluster[];
+  flaggedAdvertisers: AdvertiserRecord[];
+  flaggedIpCache: FlaggedIpCacheEntry[];
+}
+
+export interface SuspendFraudClusterResponse {
+  suspendedCount: number;
+  message?: string;
+}
+
+export interface ClearIpRiskCacheResponse {
+  deletedCount?: number;
+  message?: string;
+}
+
+// ==========================================
+// Admin Broadcast Types
+// ==========================================
+
+export type BroadcastTarget = 'all_users' | 'specific_user' | 'all_advertisers';
+
+export interface SendAdminBroadcastResponse {
+  totalTargeted: number;
+  notificationsStored: number;
+  telegramDelivered: number;
+}
+
+// ==========================================
+// System Health & Webhook Probe Types
+// ==========================================
+
+export interface SystemHealthIntegrations {
+  telegramWorkerBot: boolean;
+  telegramAdvertiserBot: boolean;
+  nowpayments: boolean;
+  faucetpay: boolean;
+  antiFraud: boolean;
+  securityAndCron: boolean;
+}
+
+export interface TelegramWebhookProbe {
+  ok: boolean;
+  webhookHost?: string | null;
+  pendingUpdateCount?: number | null;
+  lastErrorMessage?: string | null;
+}
+
+export interface SystemHealthResponse {
+  integrations: SystemHealthIntegrations;
+  webhooks?: {
+    workerBot?: TelegramWebhookProbe | null;
+    advertiserBot?: TelegramWebhookProbe | null;
+  } | null;
+  checkedAt?: string;
 }
 

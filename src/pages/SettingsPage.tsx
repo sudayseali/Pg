@@ -1,14 +1,31 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Code2, Plus, Save, Sliders } from 'lucide-react';
+import {
+  Activity,
+  AlertTriangle,
+  Bot,
+  CheckCircle2,
+  Code2,
+  Plus,
+  RefreshCw,
+  Save,
+  Sliders,
+  XCircle,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { adminApi } from '../lib/adminApi';
 import { hasPermission } from '../lib/rbac';
-import { formatCoins, formatDateTime, usdToCoins } from '../lib/formatters';
+import { formatCoins, formatDateTime, formatNumber, usdToCoins } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
 import { Modal } from '../components/ui/Modal';
+import { StatusBadge } from '../components/ui/StatusBadge';
 import { TableSkeleton } from '../components/ui/Skeletons';
-import type { AppSettingItem } from '../types/admin';
+import type {
+  AppSettingItem,
+  SystemHealthIntegrations,
+  SystemHealthResponse,
+  TelegramWebhookProbe,
+} from '../types/admin';
 
 const STRUCTURED_SETTING_KEYS = new Set([
   'payout_config',
@@ -16,7 +33,7 @@ const STRUCTURED_SETTING_KEYS = new Set([
   'daily_checkin_config',
   'maintenance_mode',
   'anti_fraud_config',
-  'advertiser_bot_config',
+  'advertiser_config',
 ]);
 
 const PAYOUT_METHODS = [
@@ -90,6 +107,11 @@ export function SettingsPage() {
   const [loading, setLoading] = useState(true);
   const [savingKey, setSavingKey] = useState<string | null>(null);
 
+  // Integrations & Webhook Health Monitor
+  const [systemHealth, setSystemHealth] = useState<SystemHealthResponse | null>(null);
+  const [healthLoading, setHealthLoading] = useState(true);
+  const [probingWebhooks, setProbingWebhooks] = useState(false);
+
   // Create Setting Modal
   const [createOpen, setCreateOpen] = useState(false);
   const [newKey, setNewKey] = useState('');
@@ -131,9 +153,42 @@ export function SettingsPage() {
     }
   }, [permitted, pushToast]);
 
+  const loadSystemHealth = useCallback(
+    async (probeWebhooks: boolean) => {
+      if (!permitted) return;
+      if (probeWebhooks) {
+        setProbingWebhooks(true);
+      } else {
+        setHealthLoading(true);
+      }
+      try {
+        const res = await adminApi.getSystemHealth({ probeWebhooks });
+        setSystemHealth(res);
+        if (probeWebhooks) {
+          pushToast({
+            variant: 'success',
+            title: 'Live Telegram webhooks probed',
+            description: 'Updated worker and advertiser bot webhook telemetry.',
+          });
+        }
+      } catch (err) {
+        pushToast({
+          variant: 'error',
+          title: 'Failed to load integrations health',
+          description: err instanceof Error ? err.message : undefined,
+        });
+      } finally {
+        setHealthLoading(false);
+        setProbingWebhooks(false);
+      }
+    },
+    [permitted, pushToast],
+  );
+
   useEffect(() => {
     void loadSettings();
-  }, [loadSettings]);
+    void loadSystemHealth(false);
+  }, [loadSettings, loadSystemHealth]);
 
   if (!permitted) {
     return <AccessDenied role={admin?.role} required="System Settings" />;
@@ -553,9 +608,10 @@ export function SettingsPage() {
       );
     }
 
-    if (item.key === 'advertiser_bot_config') {
+    if (item.key === 'advertiser_config') {
       const minTaskUsd = Number(obj.min_task_reward_usd ?? 0.001);
       const maxTaskUsd = Number(obj.max_task_reward_usd ?? 10);
+      const slaHours = Number(obj.sla_auto_approve_hours ?? 72);
       return (
         <div className="space-y-3 rounded-lg border border-slate-800 bg-[#060913] p-4 text-xs">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -737,7 +793,29 @@ export function SettingsPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <label htmlFor="set-adv-sla" className="mb-1 block font-medium text-slate-300">
+                Auto-Approve SLA (Hours)
+              </label>
+              <input
+                id="set-adv-sla"
+                type="number"
+                min="24"
+                max="336"
+                step="1"
+                value={slaHours}
+                onChange={(e) => {
+                  const parsed = Number.parseInt(e.target.value, 10);
+                  const clamped = Number.isFinite(parsed)
+                    ? Math.min(336, Math.max(24, parsed))
+                    : 72;
+                  updateStructuredField(item.key, 'sla_auto_approve_hours', clamped);
+                }}
+                className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+              />
+              <p className="mt-1 text-[11px] text-slate-400">Allowed: 24–336 hrs (default 72)</p>
+            </div>
             <div>
               <label htmlFor="set-adv-expiry" className="mb-1 block font-medium text-slate-300">
                 Invoice Expiry (Minutes)
@@ -792,6 +870,104 @@ export function SettingsPage() {
     return null;
   }
 
+  const integrationItems: {
+    key: keyof SystemHealthIntegrations;
+    label: string;
+    subtitle: string;
+  }[] = [
+    {
+      key: 'telegramWorkerBot',
+      label: 'Worker Telegram Bot',
+      subtitle: 'Mini App auth & user notifications',
+    },
+    {
+      key: 'telegramAdvertiserBot',
+      label: 'Advertiser Telegram Bot',
+      subtitle: 'Advertiser deposits & proof reviews',
+    },
+    {
+      key: 'nowpayments',
+      label: 'NOWPayments Gateway',
+      subtitle: 'Crypto invoice & IPN signature verification',
+    },
+    {
+      key: 'faucetpay',
+      label: 'FaucetPay Gateway',
+      subtitle: 'Micro-wallet deposits & IPN verification',
+    },
+    {
+      key: 'antiFraud',
+      label: 'Anti-Fraud Intelligence',
+      subtitle: 'ProxyCheck / IPAPI risk screening',
+    },
+    {
+      key: 'securityAndCron',
+      label: 'Security & SLA Cron',
+      subtitle: 'Automated 72h SLA & background workers',
+    },
+  ];
+
+  function renderWebhookProbeCard(title: string, probe: TelegramWebhookProbe | null | undefined) {
+    if (!probe) {
+      return (
+        <div className="rounded-lg border border-slate-800 bg-[#060913] p-3.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-slate-200">{title}</span>
+            <StatusBadge status="paused" labelOverride="Not Probed" />
+          </div>
+          <p className="mt-1.5 text-[11px] text-slate-400">
+            Click &ldquo;Probe Live Telegram Webhooks&rdquo; to verify webhook host and pending
+            update queue.
+          </p>
+        </div>
+      );
+    }
+
+    const hasError = Boolean(probe.lastErrorMessage);
+    const badgeStatus = !probe.ok ? 'unconfigured' : hasError ? 'degraded' : 'healthy';
+    const badgeLabel = !probe.ok
+      ? 'Probe Failed'
+      : hasError
+        ? 'Warning'
+        : 'Webhook Healthy';
+
+    return (
+      <div className="rounded-lg border border-slate-800 bg-[#060913] p-3.5 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Bot className="h-3.5 w-3.5 text-sky-400" />
+            <span className="font-semibold text-slate-100">{title}</span>
+          </div>
+          <StatusBadge status={badgeStatus} labelOverride={badgeLabel} />
+        </div>
+        <div className="mt-2.5 grid grid-cols-2 gap-2 font-mono text-[11px]">
+          <div>
+            <span className="text-slate-500">Host: </span>
+            <span className="text-slate-200">{probe.webhookHost || '—'}</span>
+          </div>
+          <div>
+            <span className="text-slate-500">Pending Updates: </span>
+            <span
+              className={
+                (probe.pendingUpdateCount ?? 0) > 20 ? 'text-amber-300' : 'text-emerald-300'
+              }
+            >
+              {probe.pendingUpdateCount !== null && probe.pendingUpdateCount !== undefined
+                ? formatNumber(probe.pendingUpdateCount)
+                : '0'}
+            </span>
+          </div>
+        </div>
+        {probe.lastErrorMessage ? (
+          <div className="mt-2 flex items-start gap-1.5 rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <span className="break-words">{probe.lastErrorMessage}</span>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -814,6 +990,98 @@ export function SettingsPage() {
           <Plus className="h-3.5 w-3.5" />
           <span>Add Setting Key</span>
         </button>
+      </div>
+
+      {/* Integrations & Webhook Health Monitor */}
+      <div className="fintech-card space-y-4 rounded-xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-blue-500/30 bg-blue-600/15 text-sky-400">
+              <Activity className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-slate-100">
+                Integrations & Webhook Health
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-400">
+                Live readiness status for Telegram bots, crypto gateways, anti-fraud providers, and
+                SLA cron tasks.
+                {systemHealth?.checkedAt ? (
+                  <span className="ml-2 font-mono text-[11px] text-slate-500">
+                    Checked {formatDateTime(systemHealth.checkedAt)}
+                  </span>
+                ) : null}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={probingWebhooks || healthLoading}
+            onClick={() => void loadSystemHealth(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/35 bg-blue-500/10 px-3.5 py-2 text-xs font-semibold text-blue-300 transition-colors hover:bg-blue-500/20 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${probingWebhooks ? 'animate-spin' : ''}`} />
+            <span>
+              {probingWebhooks ? 'Probing Webhooks...' : 'Probe Live Telegram Webhooks'}
+            </span>
+          </button>
+        </div>
+
+        {healthLoading ? (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {integrationItems.map((item) => (
+              <div
+                key={item.key}
+                className="h-20 animate-pulse rounded-lg border border-slate-800 bg-[#060913]"
+              />
+            ))}
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {integrationItems.map((item) => {
+                const configured = Boolean(systemHealth?.integrations?.[item.key]);
+                return (
+                  <div
+                    key={item.key}
+                    className="flex items-start justify-between gap-3 rounded-lg border border-slate-800 bg-[#060913] p-3.5"
+                  >
+                    <div>
+                      <p className="text-xs font-semibold text-slate-100">{item.label}</p>
+                      <p className="mt-0.5 text-[11px] text-slate-400">{item.subtitle}</p>
+                    </div>
+                    <span
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                        configured
+                          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                          : 'border-red-500/30 bg-red-500/10 text-red-300'
+                      }`}
+                    >
+                      {configured ? (
+                        <CheckCircle2 className="h-3 w-3" />
+                      ) : (
+                        <XCircle className="h-3 w-3" />
+                      )}
+                      <span>{configured ? 'Configured' : 'Missing'}</span>
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {renderWebhookProbeCard(
+                'Worker Bot Webhook Probe',
+                systemHealth?.webhooks?.workerBot,
+              )}
+              {renderWebhookProbeCard(
+                'Advertiser Bot Webhook Probe',
+                systemHealth?.webhooks?.advertiserBot,
+              )}
+            </div>
+          </>
+        )}
       </div>
 
       <div className="fintech-card overflow-hidden rounded-xl">

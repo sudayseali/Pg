@@ -60,6 +60,60 @@ export function formatUsdAsCoins(usd: number | string | null | undefined): strin
   return formatCoins(usdToCoins(usd));
 }
 
+export type DisplayCurrencyUnit = 'usd' | 'coins';
+
+export function formatAmountByUnit(
+  usd: number | string | null | undefined,
+  unit: DisplayCurrencyUnit,
+): string {
+  return unit === 'coins' ? formatUsdAsCoins(usd) : formatUsd(usd);
+}
+
+export function getFraudFlagCount(flags: unknown): number {
+  if (typeof flags === 'number' && Number.isFinite(flags)) {
+    return Math.max(0, Math.floor(flags));
+  }
+  if (typeof flags === 'string' && flags.trim()) {
+    const parsed = Number(flags.trim());
+    return Number.isFinite(parsed) ? Math.max(0, Math.floor(parsed)) : 0;
+  }
+  if (Array.isArray(flags)) {
+    return flags.length;
+  }
+  if (flags && typeof flags === 'object') {
+    return Object.keys(flags as Record<string, unknown>).length;
+  }
+  return 0;
+}
+
+export function escapeCsvCell(value: unknown): string {
+  const str = String(value ?? '');
+  const trimmed = str.trimStart();
+  const isFormulaRisk = /^[=+\-@\t\r]/.test(str) || /^[=+\-@\t\r]/.test(trimmed);
+  const safeStr = isFormulaRisk ? `'${str}` : str;
+  if (/[",\n\r]/.test(safeStr)) {
+    return `"${safeStr.replace(/"/g, '""')}"`;
+  }
+  return safeStr;
+}
+
+export function buildCsvContent(headers: string[], rows: unknown[][]): string {
+  return [
+    headers.map(escapeCsvCell).join(','),
+    ...rows.map((row) => row.map(escapeCsvCell).join(',')),
+  ].join('\n');
+}
+
+export function triggerCsvDownload(filename: string, csvContent: string): void {
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export function formatNumber(value: number | string | null | undefined): string {
   const numeric = typeof value === 'string' ? Number.parseFloat(value) : Number(value ?? 0);
   const safe = Number.isFinite(numeric) ? numeric : 0;

@@ -9,7 +9,11 @@ import type {
   DailySeriesEntry,
   DashboardStats,
   RecentTransaction,
+  TopEarnerRecord,
+  UnitEconomics,
 } from '../types/admin';
+
+export type AdminDataDays = 7 | 14 | 30;
 
 export interface AuthErrorState {
   code: string;
@@ -21,6 +25,9 @@ interface AuthContextValue {
   stats: DashboardStats | null;
   recentTransactions: RecentTransaction[];
   dailySeries: DailySeriesEntry[];
+  unitEconomics: UnitEconomics | null;
+  topEarners: TopEarnerRecord[];
+  selectedDays: AdminDataDays;
   openDisputesCount: number;
   openSupportCount: number;
   setOpenSupportCount: (count: number) => void;
@@ -29,7 +36,7 @@ interface AuthContextValue {
   authError: AuthErrorState | null;
   signIn: (email: string, password: string) => Promise<boolean>;
   signOut: () => Promise<void>;
-  refreshAdminData: () => Promise<void>;
+  refreshAdminData: (days?: AdminDataDays) => Promise<void>;
   clearAuthError: () => void;
 }
 
@@ -41,6 +48,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [recentTransactions, setRecentTransactions] = useState<RecentTransaction[]>([]);
   const [dailySeries, setDailySeries] = useState<DailySeriesEntry[]>([]);
+  const [unitEconomics, setUnitEconomics] = useState<UnitEconomics | null>(null);
+  const [topEarners, setTopEarners] = useState<TopEarnerRecord[]>([]);
+  const [selectedDays, setSelectedDays] = useState<AdminDataDays>(14);
   const [openDisputesCount, setOpenDisputesCount] = useState<number>(0);
   const [openSupportCount, setOpenSupportCount] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
@@ -52,6 +62,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setStats(null);
     setRecentTransactions([]);
     setDailySeries([]);
+    setUnitEconomics(null);
+    setTopEarners([]);
     setOpenDisputesCount(0);
     setOpenSupportCount(0);
     void supabase.auth.signOut();
@@ -62,47 +74,58 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return registerUnauthorizedHandler(handleUnauthorized);
   }, [handleUnauthorized]);
 
-  const hydrateAdminSession = useCallback(async () => {
-    setAuthError(null);
-    try {
-      const data = await adminApi.getAdminData();
-      setAdmin(data.admin);
-      setStats(data.stats);
-      setRecentTransactions(data.recentTransactions ?? []);
-      setDailySeries(data.dailySeries ?? []);
-      setOpenDisputesCount(data.stats?.openDisputes ?? 0);
-      setOpenSupportCount(
-        hasPermission(data.admin?.role, 'manage_support')
-          ? (data.stats?.openSupportMessages ?? 0)
-          : 0,
-      );
-      return true;
-    } catch (err) {
-      if (err instanceof StructuredApiError) {
-        if (err.code === 'FORBIDDEN_NOT_ADMIN' || err.code === 'FORBIDDEN_INACTIVE_ADMIN') {
+  const hydrateAdminSession = useCallback(
+    async (daysOverride?: AdminDataDays) => {
+      setAuthError(null);
+      const targetDays = daysOverride ?? selectedDays;
+      try {
+        const data = await adminApi.getAdminData({ days: targetDays });
+        setAdmin(data.admin);
+        setStats(data.stats);
+        setRecentTransactions(data.recentTransactions ?? []);
+        setDailySeries(data.dailySeries ?? []);
+        setUnitEconomics(data.unitEconomics ?? null);
+        setTopEarners(data.topEarners ?? []);
+        if (daysOverride) {
+          setSelectedDays(daysOverride);
+        }
+        setOpenDisputesCount(data.stats?.openDisputes ?? 0);
+        setOpenSupportCount(
+          hasPermission(data.admin?.role, 'manage_support')
+            ? (data.stats?.openSupportMessages ?? 0)
+            : 0,
+        );
+        return true;
+      } catch (err) {
+        if (err instanceof StructuredApiError) {
+          if (err.code === 'FORBIDDEN_NOT_ADMIN' || err.code === 'FORBIDDEN_INACTIVE_ADMIN') {
+            setAuthError({ code: err.code, message: err.message });
+            setAdmin(null);
+            setStats(null);
+            setRecentTransactions([]);
+            setDailySeries([]);
+            setUnitEconomics(null);
+            setTopEarners([]);
+            await supabase.auth.signOut();
+            return false;
+          }
+          if (err.code === 'INVALID_TOKEN' || err.status === 401) {
+            setAuthError({ code: 'INVALID_TOKEN', message: err.message });
+            handleUnauthorized();
+            return false;
+          }
           setAuthError({ code: err.code, message: err.message });
-          setAdmin(null);
-          setStats(null);
-          setRecentTransactions([]);
-          setDailySeries([]);
-          await supabase.auth.signOut();
           return false;
         }
-        if (err.code === 'INVALID_TOKEN' || err.status === 401) {
-          setAuthError({ code: 'INVALID_TOKEN', message: err.message });
-          handleUnauthorized();
-          return false;
-        }
-        setAuthError({ code: err.code, message: err.message });
+        setAuthError({
+          code: 'NETWORK_ERROR',
+          message: err instanceof Error ? err.message : 'Unable to reach Payvora Admin API.',
+        });
         return false;
       }
-      setAuthError({
-        code: 'NETWORK_ERROR',
-        message: err instanceof Error ? err.message : 'Unable to reach Payvora Admin API.',
-      });
-      return false;
-    }
-  }, [handleUnauthorized]);
+    },
+    [handleUnauthorized, selectedDays],
+  );
 
   useEffect(() => {
     let active = true;
@@ -120,7 +143,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      await hydrateAdminSession();
+      await hydrateAdminSession(14);
       if (active) setLoading(false);
     }
 
@@ -134,6 +157,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setStats(null);
         setRecentTransactions([]);
         setDailySeries([]);
+        setUnitEconomics(null);
+        setTopEarners([]);
         setOpenDisputesCount(0);
         setOpenSupportCount(0);
       }
@@ -143,7 +168,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       active = false;
       subscription.unsubscribe();
     };
-  }, [hydrateAdminSession]);
+    // Run initial session bootstrap once on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const signIn = useCallback(
     async (email: string, password: string): Promise<boolean> => {
@@ -190,7 +217,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return false;
         }
 
-        const hydrated = await hydrateAdminSession();
+        const hydrated = await hydrateAdminSession(selectedDays);
         if (hydrated) {
           navigate('/', { replace: true });
         }
@@ -199,7 +226,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setSigningIn(false);
       }
     },
-    [hydrateAdminSession, navigate],
+    [hydrateAdminSession, navigate, selectedDays],
   );
 
   const signOut = useCallback(async () => {
@@ -208,15 +235,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setStats(null);
     setRecentTransactions([]);
     setDailySeries([]);
+    setUnitEconomics(null);
+    setTopEarners([]);
     setOpenDisputesCount(0);
     setOpenSupportCount(0);
     setAuthError(null);
     navigate('/login', { replace: true });
   }, [navigate]);
 
-  const refreshAdminData = useCallback(async () => {
-    await hydrateAdminSession();
-  }, [hydrateAdminSession]);
+  const refreshAdminData = useCallback(
+    async (days?: AdminDataDays) => {
+      await hydrateAdminSession(days);
+    },
+    [hydrateAdminSession],
+  );
 
   const clearAuthError = useCallback(() => setAuthError(null), []);
 
@@ -227,6 +259,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         stats,
         recentTransactions,
         dailySeries,
+        unitEconomics,
+        topEarners,
+        selectedDays,
         openDisputesCount,
         openSupportCount,
         setOpenSupportCount,

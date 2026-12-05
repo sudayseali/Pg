@@ -3,22 +3,26 @@ import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
+  Award,
   BarChart2,
   CheckCircle2,
+  Clock,
   Coins,
+  DollarSign,
   Gift,
   Layers,
   Megaphone,
   MousePointerClick,
   Play,
   RefreshCw,
+  Scale,
   ShieldCheck,
   TrendingUp,
   Trophy,
   Users,
   Wallet,
 } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
+import { type AdminDataDays, useAuth } from '../context/AuthContext';
 import { adminApi } from '../lib/adminApi';
 import { canAccessRoute, hasPermission } from '../lib/rbac';
 import {
@@ -29,6 +33,8 @@ import {
   getTransactionBadgeMeta,
 } from '../lib/activityChart';
 import {
+  type DisplayCurrencyUnit,
+  formatAmountByUnit,
   formatCoins,
   formatDateTime,
   formatNumber,
@@ -87,6 +93,10 @@ export function OverviewPage() {
     stats,
     recentTransactions,
     dailySeries,
+    unitEconomics,
+    topEarners,
+    selectedDays,
+    refreshAdminData,
     openDisputesCount,
     openSupportCount,
     loading: authLoading,
@@ -95,13 +105,29 @@ export function OverviewPage() {
   const canManageSupport = hasPermission(admin?.role, 'manage_support');
   const canViewTransactions = hasPermission(admin?.role, 'view_transactions');
   const canAccessAdvertisers = canAccessRoute(admin?.role, '/advertisers');
-  const [timeframe, setTimeframe] = useState<ActivityWindow>('14D');
+  const canAccessUsers = canAccessRoute(admin?.role, '/users');
+  const [timeframe, setTimeframe] = useState<ActivityWindow>(
+    selectedDays === 7 ? '7D' : selectedDays === 30 ? '30D' : '14D',
+  );
+  const [displayUnit, setDisplayUnit] = useState<DisplayCurrencyUnit>('usd');
+  const [refreshingPeriod, setRefreshingPeriod] = useState(false);
   const [offerAnalytics, setOfferAnalytics] = useState<OfferAnalytics | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(true);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
   const [advertiserAnalytics, setAdvertiserAnalytics] = useState<AdvertiserAnalytics | null>(null);
   const [advAnalyticsLoading, setAdvAnalyticsLoading] = useState(true);
   const [advAnalyticsError, setAdvAnalyticsError] = useState<string | null>(null);
+
+  async function handlePeriodChange(days: AdminDataDays) {
+    if (refreshingPeriod) return;
+    setTimeframe(days === 7 ? '7D' : days === 30 ? '30D' : '14D');
+    setRefreshingPeriod(true);
+    try {
+      await refreshAdminData(days);
+    } finally {
+      setRefreshingPeriod(false);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -176,8 +202,11 @@ export function OverviewPage() {
   const financialCards = [
     {
       label: 'Total Treasury Balance',
-      value: formatUsd(stats?.totalTreasuryBalance),
-      sub: 'Outstanding user liabilities',
+      value: formatAmountByUnit(stats?.totalTreasuryBalance, displayUnit),
+      sub:
+        displayUnit === 'coins'
+          ? `${formatUsd(stats?.totalTreasuryBalance)} · Outstanding liabilities`
+          : `${formatCoins(usdToCoins(stats?.totalTreasuryBalance))} · User liabilities`,
       icon: Wallet,
       glowClass: 'kpi-glow-blue',
       iconBg: 'bg-blue-500/20 text-sky-400 border-blue-400/30',
@@ -187,8 +216,11 @@ export function OverviewPage() {
     },
     {
       label: 'Total Platform Earned',
-      value: formatUsd(stats?.totalPlatformEarned),
-      sub: 'Cumulative gross earnings',
+      value: formatAmountByUnit(stats?.totalPlatformEarned, displayUnit),
+      sub:
+        displayUnit === 'coins'
+          ? `${formatUsd(stats?.totalPlatformEarned)} · Gross earnings`
+          : `${formatCoins(usdToCoins(stats?.totalPlatformEarned))} · Cumulative`,
       icon: BarChart2,
       glowClass: 'kpi-glow-emerald',
       iconBg: 'bg-emerald-500/20 text-emerald-400 border-emerald-400/30',
@@ -198,8 +230,11 @@ export function OverviewPage() {
     },
     {
       label: 'Total Paid Out',
-      value: formatUsd(stats?.totalPaidOut),
-      sub: 'Settled user withdrawals',
+      value: formatAmountByUnit(stats?.totalPaidOut, displayUnit),
+      sub:
+        displayUnit === 'coins'
+          ? `${formatUsd(stats?.totalPaidOut)} · Settled payouts`
+          : `${formatCoins(usdToCoins(stats?.totalPaidOut))} · Settled payouts`,
       icon: ShieldCheck,
       glowClass: 'kpi-glow-violet',
       iconBg: 'bg-violet-500/20 text-violet-400 border-violet-400/30',
@@ -287,15 +322,72 @@ export function OverviewPage() {
           </div>
         </div>
 
-        {(stats?.pendingWithdrawals ?? 0) > 0 ? (
-          <Link
-            to="/withdrawals"
-            className="inline-flex items-center gap-2 rounded-xl border border-blue-400/25 bg-gradient-to-b from-blue-500 to-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-[0_6px_18px_-4px_rgba(37,99,235,0.5),inset_0_1px_0_rgba(255,255,255,0.2)] transition-all hover:from-blue-400 hover:to-blue-600 whitespace-nowrap"
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Date Range Selector */}
+          <div
+            role="group"
+            aria-label="Dashboard reporting window"
+            className="flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0B1120] p-1"
           >
-            <span>Process {formatNumber(stats?.pendingWithdrawals)} Withdrawals</span>
-            <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
-        ) : null}
+            {([7, 14, 30] as AdminDataDays[]).map((d) => (
+              <button
+                key={d}
+                type="button"
+                disabled={refreshingPeriod}
+                onClick={() => void handlePeriodChange(d)}
+                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap disabled:opacity-60 ${
+                  selectedDays === d
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-400 hover:text-slate-100'
+                }`}
+              >
+                {d}d
+              </button>
+            ))}
+          </div>
+
+          {/* USD vs Coins Display Toggle */}
+          <div
+            role="group"
+            aria-label="Display currency unit"
+            className="flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0B1120] p-1"
+          >
+            <button
+              type="button"
+              onClick={() => setDisplayUnit('usd')}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                displayUnit === 'usd'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              <DollarSign className="h-3 w-3" />
+              <span>USD ($)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDisplayUnit('coins')}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                displayUnit === 'coins'
+                  ? 'bg-amber-600 text-white'
+                  : 'text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              <Coins className="h-3 w-3" />
+              <span>Coins</span>
+            </button>
+          </div>
+
+          {(stats?.pendingWithdrawals ?? 0) > 0 ? (
+            <Link
+              to="/withdrawals"
+              className="inline-flex items-center gap-2 rounded-xl border border-blue-400/25 bg-gradient-to-b from-blue-500 to-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-[0_6px_18px_-4px_rgba(37,99,235,0.5),inset_0_1px_0_rgba(255,255,255,0.2)] transition-all hover:from-blue-400 hover:to-blue-600 whitespace-nowrap"
+            >
+              <span>Process {formatNumber(stats?.pendingWithdrawals)} Withdrawals</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          ) : null}
+        </div>
       </div>
 
       {/* Primary Financial KPI Row */}
@@ -341,6 +433,7 @@ export function OverviewPage() {
             dailySeries={dailySeries}
             transactions={recentTransactions}
             timeframe={timeframe}
+            displayUnit={displayUnit}
             onTimeframeChange={setTimeframe}
           />
         </div>
@@ -487,7 +580,7 @@ export function OverviewPage() {
                 <div>
                   <p className="text-xs text-slate-400">Provider Payout</p>
                   <p className="mt-1 font-mono text-lg font-bold tabular-nums text-slate-50">
-                    {formatUsd(offerAnalytics.totalProviderPayout)}
+                    {formatAmountByUnit(offerAnalytics.totalProviderPayout, displayUnit)}
                   </p>
                 </div>
               </div>
@@ -514,7 +607,7 @@ export function OverviewPage() {
                 <div>
                   <p className="text-xs text-slate-400">Net Margin</p>
                   <p className="mt-1 font-mono text-lg font-bold tabular-nums text-emerald-400">
-                    {formatUsd(offerAnalytics.totalNetMargin)}
+                    {formatAmountByUnit(offerAnalytics.totalNetMargin, displayUnit)}
                   </p>
                 </div>
               </div>
@@ -623,20 +716,22 @@ export function OverviewPage() {
               <div>
                 <p className="text-xs text-slate-400">Escrow Reserved</p>
                 <p className="mt-1 font-mono text-lg font-bold tabular-nums text-indigo-300">
-                  {formatUsd(advertiserAnalytics.totalReservedUsd)}
+                  {formatAmountByUnit(advertiserAnalytics.totalReservedUsd, displayUnit)}
                 </p>
                 <p className="font-mono text-[11px] tabular-nums text-amber-300/90">
-                  {formatCoins(usdToCoins(advertiserAnalytics.totalReservedUsd))}
+                  {displayUnit === 'coins'
+                    ? formatUsd(advertiserAnalytics.totalReservedUsd)
+                    : formatCoins(usdToCoins(advertiserAnalytics.totalReservedUsd))}
                 </p>
               </div>
 
               <div>
                 <p className="text-xs text-slate-400">Total Deposited</p>
                 <p className="mt-1 font-mono text-lg font-bold tabular-nums text-emerald-400">
-                  {formatUsd(advertiserAnalytics.totalDepositedUsd)}
+                  {formatAmountByUnit(advertiserAnalytics.totalDepositedUsd, displayUnit)}
                 </p>
                 <p className="font-mono text-[11px] tabular-nums text-slate-500">
-                  Spent: {formatUsd(advertiserAnalytics.totalSpentUsd)}
+                  Spent: {formatAmountByUnit(advertiserAnalytics.totalSpentUsd, displayUnit)}
                 </p>
               </div>
 
@@ -666,6 +761,180 @@ export function OverviewPage() {
             </div>
           ) : null}
         </section>
+      ) : null}
+
+      {/* Treasury & Unit Economics + Top 5 Earners Split */}
+      {unitEconomics || (topEarners && topEarners.length > 0) ? (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          {unitEconomics ? (
+            <section
+              aria-label="Treasury and Unit Economics"
+              className={`fintech-card rounded-2xl p-5 sm:p-6 ${
+                topEarners && topEarners.length > 0 ? 'lg:col-span-7' : 'lg:col-span-12'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-500/15 text-emerald-400">
+                    <Scale className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <h2 className="text-base font-semibold tracking-tight text-slate-50">
+                      Treasury & Unit Economics
+                    </h2>
+                    <p className="text-xs text-slate-400">
+                      Liabilities, isolated advertiser escrow, and net platform margin ({selectedDays}d)
+                    </p>
+                  </div>
+                </div>
+
+                {(unitEconomics.stalePendingAdvertiserSubs ?? 0) > 0 && canAccessAdvertisers ? (
+                  <Link
+                    to="/advertisers"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/15 px-2.5 py-1 text-xs font-semibold text-red-300 hover:bg-red-500/25"
+                  >
+                    <Clock className="h-3.5 w-3.5" />
+                    <span>
+                      {formatNumber(unitEconomics.stalePendingAdvertiserSubs)} Stale SLA Subs
+                    </span>
+                    <ArrowRight className="h-3 w-3" />
+                  </Link>
+                ) : null}
+              </div>
+
+              <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-3">
+                <div className="rounded-xl border border-slate-800/80 bg-[#050914] p-3.5">
+                  <p className="text-xs text-slate-400">User Wallet Liability</p>
+                  <p className="mt-1.5 font-mono text-base font-bold tabular-nums text-slate-100">
+                    {formatAmountByUnit(unitEconomics.userLiabilityUsd, displayUnit)}
+                  </p>
+                  <p className="mt-1 font-mono text-[11px] text-amber-300">
+                    Pending WD: {formatAmountByUnit(unitEconomics.pendingWithdrawalsUsd, displayUnit)}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-800/80 bg-[#050914] p-3.5">
+                  <p className="text-xs text-slate-400">Advertiser Escrow Pool</p>
+                  <p className="mt-1.5 font-mono text-base font-bold tabular-nums text-indigo-300">
+                    {formatAmountByUnit(unitEconomics.advertiserEscrowAvailableUsd, displayUnit)}
+                  </p>
+                  <p className="mt-1 font-mono text-[11px] text-slate-400">
+                    Reserved: {formatAmountByUnit(unitEconomics.advertiserEscrowReservedUsd, displayUnit)}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-800/80 bg-[#050914] p-3.5">
+                  <p className="text-xs text-slate-400">Advertiser Fee Revenue</p>
+                  <p className="mt-1.5 font-mono text-base font-bold tabular-nums text-sky-300">
+                    {formatAmountByUnit(unitEconomics.advertiserFeeRevenueUsd, displayUnit)}
+                  </p>
+                  <p className="mt-1 font-mono text-[11px] text-slate-500">Campaign platform fees</p>
+                </div>
+
+                <div className="rounded-xl border border-slate-800/80 bg-[#050914] p-3.5">
+                  <p className="text-xs text-slate-400">Offerwall Net Margin</p>
+                  <p className="mt-1.5 font-mono text-base font-bold tabular-nums text-emerald-300">
+                    {formatAmountByUnit(unitEconomics.offerwallNetMarginUsd, displayUnit)}
+                  </p>
+                  <p className="mt-1 font-mono text-[11px] text-slate-500">Partner spread retained</p>
+                </div>
+
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 sm:col-span-2">
+                  <p className="text-xs font-medium text-emerald-200">Platform Net Revenue</p>
+                  <p className="mt-1.5 font-mono text-xl font-bold tabular-nums text-emerald-400">
+                    {formatAmountByUnit(unitEconomics.platformNetRevenueUsd, displayUnit)}
+                  </p>
+                  <p className="mt-1 font-mono text-[11px] text-emerald-200/80">
+                    {displayUnit === 'coins'
+                      ? `${formatUsd(unitEconomics.platformNetRevenueUsd)} · Fees + Offerwall margin`
+                      : `${formatCoins(usdToCoins(unitEconomics.platformNetRevenueUsd))} · Fees + Offerwall margin`}
+                  </p>
+                </div>
+              </div>
+            </section>
+          ) : null}
+
+          {topEarners && topEarners.length > 0 ? (
+            <section
+              aria-label="Top 5 Earners"
+              className={`fintech-card rounded-2xl p-5 sm:p-6 ${
+                unitEconomics ? 'lg:col-span-5' : 'lg:col-span-12'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-amber-500/30 bg-amber-500/15 text-amber-400">
+                    <Award className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <h2 className="text-base font-semibold tracking-tight text-slate-50">
+                      Top 5 Earners
+                    </h2>
+                    <p className="text-xs text-slate-400">Highest lifetime worker earnings</p>
+                  </div>
+                </div>
+                {canAccessUsers ? (
+                  <Link
+                    to="/users"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-blue-400 hover:text-blue-300"
+                  >
+                    <span>All Users</span>
+                    <ArrowRight className="h-3 w-3" />
+                  </Link>
+                ) : null}
+              </div>
+
+              <div className="mt-4 divide-y divide-slate-800/70">
+                {topEarners.slice(0, 5).map((earner, idx) => {
+                  const displayName = earner.username
+                    ? `@${earner.username}`
+                    : earner.first_name || earner.id.slice(0, 10);
+                  const searchVal = earner.username || String(earner.telegram_id ?? earner.id);
+                  const rowContent = (
+                    <div className="flex items-center justify-between gap-3 py-2.5">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-slate-700 bg-[#050914] font-mono text-[11px] font-bold text-slate-300">
+                          {idx + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-semibold text-slate-100">
+                            {displayName}
+                          </p>
+                          <p className="font-mono text-[11px] text-slate-400">
+                            TG: {earner.telegram_id ?? '—'} · Bal:{' '}
+                            {formatAmountByUnit(earner.wallet_balance, displayUnit)}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2.5">
+                        <div className="text-right font-mono tabular-nums">
+                          <p className="text-xs font-bold text-emerald-400">
+                            {formatAmountByUnit(earner.total_earned, displayUnit)}
+                          </p>
+                        </div>
+                        <StatusBadge status={earner.status} />
+                      </div>
+                    </div>
+                  );
+
+                  return canAccessUsers ? (
+                    <Link
+                      key={earner.id}
+                      to={`/users?q=${encodeURIComponent(searchVal)}`}
+                      className="block rounded-lg px-1.5 transition-colors hover:bg-slate-800/40"
+                    >
+                      {rowContent}
+                    </Link>
+                  ) : (
+                    <div key={earner.id} className="px-1.5">
+                      {rowContent}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ) : null}
+        </div>
       ) : null}
 
       {/* Recent Transactions Ledger Table */}
@@ -722,8 +991,8 @@ export function OverviewPage() {
                             ? 'border-violet-500/30 bg-violet-500/15 text-violet-300'
                             : 'border-slate-700 bg-slate-800/70 text-slate-300';
 
-                    const absUsd = formatUsd(Math.abs(tx.amount));
-                    const signedAmount = typeMeta.isOutflow ? `-${absUsd}` : `+${absUsd}`;
+                    const absAmount = formatAmountByUnit(Math.abs(tx.amount), displayUnit);
+                    const signedAmount = typeMeta.isOutflow ? `-${absAmount}` : `+${absAmount}`;
                     const ref = tx.reference ?? tx.reference_id;
                     const username = tx.username ?? tx.user?.username;
                     const tgId = tx.telegram_id ?? tx.user?.telegram_id;

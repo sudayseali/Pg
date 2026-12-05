@@ -14,7 +14,10 @@ import type {
   AntiFraudResponse,
   ApiEnvelope,
   AppSettingItem,
+  BroadcastTarget,
+  ClearIpRiskCacheResponse,
   DepositInvoice,
+  FraudRadarResponse,
   GetAdminDataResponse,
   MicroTask,
   OfferAnalytics,
@@ -35,8 +38,11 @@ import type {
   PaymentWebhookLog,
   ProviderSyncLog,
   RevokeUserSessionsResponse,
+  SendAdminBroadcastResponse,
   SupportMessage,
   SupportMessageStatus,
+  SuspendFraudClusterResponse,
+  SystemHealthResponse,
   UserDetailsResponse,
 } from '../types/admin';
 
@@ -148,7 +154,8 @@ export async function callAdminApi<T>(
 
 export const adminApi = {
   // A. Dashboard Overview
-  getAdminData: () => callAdminApi<GetAdminDataResponse>('get_admin_data'),
+  getAdminData: (params?: { days?: 7 | 14 | 30 }) =>
+    callAdminApi<GetAdminDataResponse>('get_admin_data', params ?? {}),
   getDashboardStats: () => callAdminApi<GetAdminDataResponse>('get_dashboard_stats'),
 
   // B. User & Wallet Management
@@ -432,8 +439,48 @@ export const adminApi = {
     callAdminApi<{
       submissions: AdvertiserSubmissionRecord[];
       reviews: AdvertiserReviewLog[];
+      slaHours?: number;
+      stalePendingSubmissions?: number;
     }>('get_advertiser_submissions'),
+
+  resolveDepositDiscrepancy: (params: {
+    logId: string;
+    policyAction: 'credit_received' | 'dismiss';
+    creditUsd?: number;
+    note?: string;
+  }) =>
+    callAdminApi<{ reconciliation?: PaymentReconciliationLog; message?: string }>(
+      'resolve_deposit_discrepancy',
+      params,
+    ),
+
+  runAdvertiserSlaAutoApprove: () =>
+    callAdminApi<{ processedCount: number; message?: string }>(
+      'run_advertiser_sla_auto_approve',
+      {},
+    ),
 
   getPaymentWebhookLogs: () =>
     callAdminApi<{ webhookLogs: PaymentWebhookLog[] }>('get_payment_webhook_logs'),
+
+  // J. Fraud Radar & IP Risk Cache
+  getFraudRadar: () => callAdminApi<FraudRadarResponse>('get_fraud_radar', {}),
+
+  suspendFraudCluster: (params: { userIds: string[]; reason: string }) =>
+    callAdminApi<SuspendFraudClusterResponse>('suspend_fraud_cluster', params),
+
+  clearIpRiskCache: (params?: { ipHash?: string; clearExpiredOnly?: boolean }) =>
+    callAdminApi<ClearIpRiskCacheResponse>('clear_ip_risk_cache', params ?? {}),
+
+  // K. Admin Broadcasts & System Health
+  sendAdminBroadcast: (params: {
+    target: BroadcastTarget;
+    userId?: string;
+    title: string;
+    message: string;
+    sendTelegram?: boolean;
+  }) => callAdminApi<SendAdminBroadcastResponse>('send_admin_broadcast', params),
+
+  getSystemHealth: (params?: { probeWebhooks?: boolean }) =>
+    callAdminApi<SystemHealthResponse>('get_system_health', params ?? {}),
 };

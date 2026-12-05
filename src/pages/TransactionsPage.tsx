@@ -6,12 +6,14 @@ import { useToast } from '../context/ToastContext';
 import { adminApi } from '../lib/adminApi';
 import { hasPermission } from '../lib/rbac';
 import { getTransactionBadgeMeta } from '../lib/activityChart';
-import { formatDateTime, formatNumber, formatUsd } from '../lib/formatters';
+import { escapeCsvCell, formatDateTime, formatNumber, formatUsd } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { Pagination } from '../components/ui/Pagination';
 import { TableSkeleton } from '../components/ui/Skeletons';
 import type { RecentTransaction } from '../types/admin';
+
+export { escapeCsvCell };
 
 const TRANSACTION_TYPES = [
   { value: 'all', label: 'All Types' },
@@ -33,17 +35,6 @@ const TRANSACTION_STATUSES = [
   { value: 'failed', label: 'Failed' },
   { value: 'reversed', label: 'Reversed' },
 ] as const;
-
-export function escapeCsvCell(value: unknown): string {
-  const str = String(value ?? '');
-  const trimmed = str.trimStart();
-  const isFormulaRisk = /^[=+\-@\t\r]/.test(str) || /^[=+\-@\t\r]/.test(trimmed);
-  const safeStr = isFormulaRisk ? `'${str}` : str;
-  if (/[",\n\r]/.test(safeStr)) {
-    return `"${safeStr.replace(/"/g, '""')}"`;
-  }
-  return safeStr;
-}
 
 export function TransactionsPage() {
   const { admin } = useAuth();

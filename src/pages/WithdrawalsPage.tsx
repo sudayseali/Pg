@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, X } from 'lucide-react';
+import { Check, Download, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { adminApi } from '../lib/adminApi';
 import { hasPermission } from '../lib/rbac';
 import {
+  buildCsvContent,
   formatDateTime,
   formatUsd,
+  triggerCsvDownload,
   truncateMiddle,
   validateRejectReason,
 } from '../lib/formatters';
@@ -135,6 +137,52 @@ export function WithdrawalsPage() {
     { value: 'all', label: 'All Requests' },
   ];
 
+  function handleExportCsv() {
+    if (withdrawals.length === 0) {
+      pushToast({
+        variant: 'info',
+        title: 'Nothing to export',
+        description: 'No withdrawal rows are currently loaded.',
+      });
+      return;
+    }
+
+    const headers = [
+      'id',
+      'requested_at',
+      'user',
+      'telegram_id',
+      'method',
+      'amount',
+      'destination_address',
+      'status',
+      'tx_hash',
+    ];
+
+    const rows = withdrawals.map((w) => {
+      const username = w.username || w.user?.username;
+      const firstName = w.first_name || w.user?.first_name;
+      const userLabel = username ? `@${username}` : firstName || w.user_id;
+      const tgId = w.telegram_id ?? w.user?.telegram_id ?? '';
+      const destination = w.destination_address ?? w.wallet_address ?? '';
+      const requestedAt = w.requested_at ?? w.created_at ?? '';
+      return [
+        w.id,
+        requestedAt,
+        userLabel,
+        tgId,
+        w.method,
+        w.amount,
+        destination,
+        w.status,
+        w.tx_hash ?? '',
+      ];
+    });
+
+    const csv = buildCsvContent(headers, rows);
+    triggerCsvDownload(`payvora-withdrawals-${statusFilter}-page-${page}.csv`, csv);
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -147,24 +195,36 @@ export function WithdrawalsPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0B1120] p-1">
-          {tabs.map((tab) => (
-            <button
-              key={tab.value}
-              type="button"
-              onClick={() => {
-                setStatusFilter(tab.value);
-                setPage(1);
-              }}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                statusFilter === tab.value
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-400 hover:text-slate-100'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0B1120] p-1">
+            {tabs.map((tab) => (
+              <button
+                key={tab.value}
+                type="button"
+                onClick={() => {
+                  setStatusFilter(tab.value);
+                  setPage(1);
+                }}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  statusFilter === tab.value
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-400 hover:text-slate-100'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            disabled={loading || withdrawals.length === 0}
+            onClick={handleExportCsv}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-700 bg-[#0B1120] px-3.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Export CSV</span>
+          </button>
         </div>
       </div>
 

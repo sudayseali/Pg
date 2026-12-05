@@ -7,7 +7,7 @@ import {
   buildDailyActivitySeries,
   buildSmoothSvgPath,
 } from '../../lib/activityChart';
-import { formatUsd } from '../../lib/formatters';
+import { type DisplayCurrencyUnit, formatAmountByUnit, formatUsd } from '../../lib/formatters';
 import type { DailySeriesEntry, RecentTransaction } from '../../types/admin';
 
 interface PlatformActivityChartProps {
@@ -15,6 +15,7 @@ interface PlatformActivityChartProps {
   transactions: RecentTransaction[];
   timeframe: ActivityWindow;
   onTimeframeChange: (next: ActivityWindow) => void;
+  displayUnit?: DisplayCurrencyUnit;
 }
 
 const CHART_WIDTH = 720;
@@ -43,6 +44,7 @@ export function PlatformActivityChart({
   transactions,
   timeframe,
   onTimeframeChange,
+  displayUnit = 'usd',
 }: PlatformActivityChartProps) {
   const uid = useId().replace(/:/g, '');
   const revGradId = `pv-revenue-fill-${uid}`;
@@ -57,7 +59,7 @@ export function PlatformActivityChart({
         : buildDailyActivitySeries(transactions, timeframe),
     [hasBackendSeries, dailySeries, transactions, timeframe],
   );
-  const windowOptions: ActivityWindow[] = hasBackendSeries ? ['7D', '14D'] : ['7D', '14D', '30D', '90D'];
+  const windowOptions: ActivityWindow[] = hasBackendSeries ? ['7D', '14D', '30D'] : ['7D', '14D', '30D', '90D'];
 
   const yCeiling = useMemo(() => {
     if (summary.maxValue <= 0) return 100;
@@ -127,7 +129,7 @@ export function PlatformActivityChart({
             </h2>
             <p className="text-xs text-slate-400">
               {hasBackendSeries
-                ? '14-day daily credits vs. payouts across all platform ledger entries'
+                ? `${timeframe} daily credits vs. payouts across all platform ledger entries`
                 : 'Daily credits vs. payouts across recent ledger activity'}
             </p>
           </div>
@@ -176,8 +178,12 @@ export function PlatformActivityChart({
           <div className="pointer-events-none absolute right-3 top-2 z-10 rounded-lg border border-slate-700/80 bg-[#050914]/95 px-3 py-2 text-xs shadow-xl backdrop-blur-xs">
             <p className="font-semibold text-slate-100">{hoveredPoint.label}</p>
             <div className="mt-1 space-y-0.5 font-mono tabular-nums">
-              <p className="text-sky-300">Credits: {formatUsd(hoveredPoint.revenue)}</p>
-              <p className="text-violet-300">Payouts: {formatUsd(hoveredPoint.payouts)}</p>
+              <p className="text-sky-300">
+                Credits: {formatAmountByUnit(hoveredPoint.revenue, displayUnit)}
+              </p>
+              <p className="text-violet-300">
+                Payouts: {formatAmountByUnit(hoveredPoint.payouts, displayUnit)}
+              </p>
             </div>
           </div>
         ) : null}

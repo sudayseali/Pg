@@ -3,7 +3,9 @@ import {
   AlertTriangle,
   Bot,
   CheckCircle2,
+  Clock,
   Coins,
+  Download,
   Eye,
   ExternalLink,
   Image as ImageIcon,
@@ -30,13 +32,16 @@ import {
   type AdvertiserTabId,
 } from '../lib/rbac';
 import {
+  buildCsvContent,
   formatCoins,
   formatDateTime,
   formatNumber,
   formatUsd,
   getAdvertiserWalletMetrics,
+  getFraudFlagCount,
   isImageUrl,
   isSafeHttpUrl,
+  triggerCsvDownload,
   truncateMiddle,
   usdToCoins,
 } from '../lib/formatters';
@@ -131,6 +136,9 @@ export function AdvertisersPage() {
   const [campReason, setCampReason] = useState('');
   const [updatingCampaign, setUpdatingCampaign] = useState(false);
 
+  const canRunSlaCheck =
+    admin?.role === 'super_admin' || admin?.role === 'admin' || admin?.role === 'moderator';
+
   // 3. Deposits & Reconciliations
   const [depProviderFilter, setDepProviderFilter] = useState<'all' | 'nowpayments' | 'faucetpay'>(
     'all',
@@ -140,9 +148,21 @@ export function AdvertisersPage() {
   const [reconciliations, setReconciliations] = useState<PaymentReconciliationLog[]>([]);
   const [depLoading, setDepLoading] = useState(false);
 
+  // Reconciliation resolve/dismiss modal
+  const [recActionTarget, setRecActionTarget] = useState<{
+    log: PaymentReconciliationLog;
+    policyAction: 'credit_received' | 'dismiss';
+  } | null>(null);
+  const [recCreditUsd, setRecCreditUsd] = useState('');
+  const [recNote, setRecNote] = useState('');
+  const [resolvingRec, setResolvingRec] = useState(false);
+
   // 4. Submission Oversight
   const [advSubmissions, setAdvSubmissions] = useState<AdvertiserSubmissionRecord[]>([]);
   const [advReviews, setAdvReviews] = useState<AdvertiserReviewLog[]>([]);
+  const [slaHours, setSlaHours] = useState<number>(72);
+  const [stalePendingCount, setStalePendingCount] = useState<number>(0);
+  const [runningSlaCheck, setRunningSlaCheck] = useState(false);
   const [subOversightLoading, setSubOversightLoading] = useState(false);
   const [selectedAdvSub, setSelectedAdvSub] = useState<AdvertiserSubmissionRecord | null>(null);
   const [brokenProofImgs, setBrokenProofImgs] = useState<Record<string, boolean>>({});
@@ -233,6 +253,14 @@ export function AdvertisersPage() {
       const list = res.submissions ?? [];
       setAdvSubmissions(list);
       setAdvReviews(res.reviews ?? []);
+      if (typeof res.slaHours === 'number' && res.slaHours > 0) {
+        setSlaHours(res.slaHours);
+      }
+      if (typeof res.stalePendingSubmissions === 'number') {
+        setStalePendingCount(res.stalePendingSubmissions);
+      } else {
+        setStalePendingCount(list.filter((s) => s.status === 'pending' && s.sla_overdue).length);
+      }
       if (list.length > 0) {
         setSelectedAdvSub((prev) => list.find((item) => item.id === prev?.id) ?? list[0]);
       } else {
@@ -398,6 +426,133 @@ export function AdvertisersPage() {
     }
   }
 
+  function handleExportAdvertisersCsv() {
+    if (advertisers.length === 0) {
+      pushToast({
+        variant: 'info',
+        title: 'Nothing to export',
+        description: 'No advertiser rows are currently loaded.',
+      });
+      return;
+    }
+
+    const headers = [
+      'id',
+      'telegram_id',
+      'username',
+      'first_name',
+      'last_name',
+      'status',
+      'fraud_flags',
+      'suspicion_note',
+      'available_balance_usd',
+      'reserved_balance_usd',
+      'total_deposited_usd',
+      'total_spent_usd',
+      'created_at',
+    ];
+
+    const rows = advertisers.map((adv) => {
+      const wallet = getAdvertiserWalletMetrics(adv.wallet);
+      return [
+        adv.id,
+        adv.telegram_id ?? '',
+        adv.username ? `@${adv.username}` : '',
+        adv.first_name ?? '',
+        adv.last_name ?? '',
+        adv.status,
+        getFraudFlagCount(adv.fraud_flags),
+        adv.suspicion_note ?? '',
+        wallet.available_balance,
+        wallet.reserved_balance,
+        wallet.total_deposited,
+        wallet.total_spent,
+        adv.created_at,
+      ];
+    });
+
+    const csv = buildCsvContent(headers, rows);
+    triggerCsvDownload('advertisers.csv', csv);
+  }
+
+  async function handleConfirmReconciliation(e: React.FormEvent) {
+    e.preventDefault();
+    if (!recActionTarget || resolvingRec) return;
+
+    const { log, policyAction } = recActionTarget;
+    let parsedCreditUsd: number | undefined;
+    if (policyAction === 'credit_received') {
+      const num = Number.parseFloat(recCreditUsd);
+      if (!Number.isFinite(num) || num <= 0) {
+        pushToast({
+          variant: 'error',
+          title: 'Invalid credit amount',
+          description: 'Enter a confirmed USD amount greater than $0.00.',
+        });
+        return;
+      }
+      parsedCreditUsd = num;
+    }
+
+    setResolvingRec(true);
+    try {
+      await adminApi.resolveDepositDiscrepancy({
+        logId: log.id,
+        policyAction,
+        ...(parsedCreditUsd !== undefined ? { creditUsd: parsedCreditUsd } : {}),
+        note: recNote.trim() || undefined,
+      });
+      pushToast({
+        variant: 'success',
+        title:
+          policyAction === 'credit_received'
+            ? 'Deposit discrepancy credited & resolved'
+            : 'Deposit discrepancy dismissed',
+        description:
+          policyAction === 'credit_received' && parsedCreditUsd !== undefined
+            ? `Credited ${formatUsd(parsedCreditUsd)} to advertiser wallet.`
+            : undefined,
+      });
+      setRecActionTarget(null);
+      setRecCreditUsd('');
+      setRecNote('');
+      await Promise.all([loadDeposits(), loadAnalytics()]);
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Reconciliation action failed',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setResolvingRec(false);
+    }
+  }
+
+  async function handleRunSlaCheck() {
+    if (!canRunSlaCheck || runningSlaCheck) return;
+    setRunningSlaCheck(true);
+    try {
+      const res = await adminApi.runAdvertiserSlaAutoApprove();
+      const count = res.processedCount ?? 0;
+      pushToast({
+        variant: 'success',
+        title: '72h Auto-SLA Check Complete',
+        description:
+          res.message ||
+          `Processed ${formatNumber(count)} overdue pending submission${count === 1 ? '' : 's'}.`,
+      });
+      await Promise.all([loadSubmissionOversight(), loadAnalytics()]);
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Failed to run 72h Auto-SLA check',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setRunningSlaCheck(false);
+    }
+  }
+
   const profileAdv = detailData?.advertiser ?? detailAdvertiser;
   const profileWallet = getAdvertiserWalletMetrics(detailData?.wallet ?? profileAdv?.wallet);
 
@@ -511,11 +666,14 @@ export function AdvertisersPage() {
 
             <div
               className={`fintech-card rounded-xl p-4 ${
-                analytics.unresolvedDiscrepancies > 0 ? 'border-amber-500/40 bg-amber-500/5' : ''
+                analytics.unresolvedDiscrepancies > 0 ||
+                (analytics.stalePendingSubmissions ?? stalePendingCount) > 0
+                  ? 'border-amber-500/40 bg-amber-500/5'
+                  : ''
               }`}
             >
-              <p className="text-xs text-slate-400">Payment Discrepancies</p>
-              <div className="mt-2 flex items-center gap-2">
+              <p className="text-xs text-slate-400">Discrepancies / SLA</p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
                 <p
                   className={`font-mono text-2xl font-bold tabular-nums ${
                     analytics.unresolvedDiscrepancies > 0 ? 'text-amber-300' : 'text-emerald-400'
@@ -526,11 +684,22 @@ export function AdvertisersPage() {
                 {analytics.unresolvedDiscrepancies > 0 ? (
                   <span className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
                     <AlertTriangle className="h-3 w-3" />
-                    <span>Needs Audit</span>
+                    <span>Audit</span>
+                  </span>
+                ) : null}
+                {(analytics.stalePendingSubmissions ?? stalePendingCount) > 0 ? (
+                  <span className="inline-flex items-center gap-1 rounded border border-red-500/40 bg-red-500/15 px-2 py-0.5 text-[10px] font-semibold text-red-300">
+                    <Clock className="h-3 w-3" />
+                    <span>
+                      {formatNumber(analytics.stalePendingSubmissions ?? stalePendingCount)} Overdue ≥
+                      {analytics.slaHours ?? slaHours}h
+                    </span>
                   </span>
                 ) : null}
               </div>
-              <p className="mt-1 text-[11px] text-slate-500">Unresolved reconciliations</p>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Unresolved logs · {analytics.slaHours ?? slaHours}h SLA window
+              </p>
             </div>
           </div>
         ) : null
@@ -576,39 +745,51 @@ export function AdvertisersPage() {
               ))}
             </div>
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                setAdvPage(1);
-                setAdvSearch(advSearchInput.trim());
-              }}
-              className="flex items-center gap-2"
-            >
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="search"
-                  aria-label="Search advertisers"
-                  value={advSearchInput}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setAdvSearchInput(val);
-                    if (!val.trim() && advSearch) {
-                      setAdvSearch('');
-                      setAdvPage(1);
-                    }
-                  }}
-                  placeholder="Username, name, or TG ID"
-                  className="h-9 w-60 rounded-lg border border-slate-800 bg-[#060913] pl-8 pr-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
-                />
-              </div>
-              <button
-                type="submit"
-                className="h-9 rounded-lg bg-blue-600 px-3.5 text-xs font-semibold text-white hover:bg-blue-500"
+            <div className="flex flex-wrap items-center gap-2">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setAdvPage(1);
+                  setAdvSearch(advSearchInput.trim());
+                }}
+                className="flex items-center gap-2"
               >
-                Search
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="search"
+                    aria-label="Search advertisers"
+                    value={advSearchInput}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setAdvSearchInput(val);
+                      if (!val.trim() && advSearch) {
+                        setAdvSearch('');
+                        setAdvPage(1);
+                      }
+                    }}
+                    placeholder="Username, name, or TG ID"
+                    className="h-9 w-60 rounded-lg border border-slate-800 bg-[#060913] pl-8 pr-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="h-9 rounded-lg bg-blue-600 px-3.5 text-xs font-semibold text-white hover:bg-blue-500"
+                >
+                  Search
+                </button>
+              </form>
+
+              <button
+                type="button"
+                disabled={advLoading || advertisers.length === 0}
+                onClick={handleExportAdvertisersCsv}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-700 bg-[#060913] px-3 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Export CSV</span>
               </button>
-            </form>
+            </div>
           </div>
 
           <div className="overflow-hidden fintech-card rounded-xl">
@@ -635,23 +816,27 @@ export function AdvertisersPage() {
                   <tbody className="divide-y divide-slate-800/60">
                     {advertisers.map((adv) => {
                       const wallet = getAdvertiserWalletMetrics(adv.wallet);
-                      const hasFraudFlags =
-                        Array.isArray(adv.fraud_flags)
-                          ? adv.fraud_flags.length > 0
-                          : Boolean(adv.fraud_flags && Object.keys(adv.fraud_flags).length > 0);
+                      const flagCount = getFraudFlagCount(adv.fraud_flags);
                       return (
                         <tr key={adv.id} className="hover:bg-slate-800/30">
                           <td className="px-5 py-3.5">
-                            <p className="font-medium text-slate-100">
-                              {adv.first_name || 'Advertiser'} {adv.last_name || ''}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="font-medium text-slate-100">
+                                {adv.first_name || 'Advertiser'} {adv.last_name || ''}
+                              </p>
+                              {flagCount > 0 ? (
+                                <span className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 whitespace-nowrap">
+                                  ⚠ {formatNumber(flagCount)} {flagCount === 1 ? 'Flag' : 'Flags'}
+                                </span>
+                              ) : null}
+                            </div>
                             <p className="text-xs text-slate-400">
                               {adv.username ? `@${adv.username}` : adv.id.slice(0, 12)}
                             </p>
-                            {hasFraudFlags || adv.suspicion_note ? (
+                            {adv.suspicion_note ? (
                               <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-amber-300">
-                                <AlertTriangle className="h-3 w-3" />
-                                <span>{adv.suspicion_note || 'Fraud flag raised'}</span>
+                                <AlertTriangle className="h-3 w-3 shrink-0" />
+                                <span>{adv.suspicion_note}</span>
                               </p>
                             ) : null}
                           </td>
@@ -1131,6 +1316,7 @@ export function AdvertisersPage() {
                       <th className="px-5 py-3">Asset / Network Match</th>
                       <th className="px-5 py-3">Resolution</th>
                       <th className="px-5 py-3 text-right">Timestamp</th>
+                      <th className="px-5 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60">
@@ -1152,10 +1338,16 @@ export function AdvertisersPage() {
                         </td>
                         <td className="px-5 py-3 text-right font-mono tabular-nums">
                           <p className="text-slate-300">
-                            Exp: {rec.expected_usd !== null && rec.expected_usd !== undefined ? formatUsd(rec.expected_usd) : '—'}
+                            Exp:{' '}
+                            {rec.expected_usd !== null && rec.expected_usd !== undefined
+                              ? formatUsd(rec.expected_usd)
+                              : '—'}
                           </p>
                           <p className="text-amber-300">
-                            Rec: {rec.received_usd !== null && rec.received_usd !== undefined ? formatUsd(rec.received_usd) : '—'}
+                            Rec:{' '}
+                            {rec.received_usd !== null && rec.received_usd !== undefined
+                              ? formatUsd(rec.received_usd)
+                              : '—'}
                           </p>
                         </td>
                         <td className="px-5 py-3 font-mono text-[11px] text-slate-300">
@@ -1167,10 +1359,27 @@ export function AdvertisersPage() {
                           </p>
                         </td>
                         <td className="px-5 py-3">
-                          <StatusBadge
-                            status={rec.resolved ? 'resolved' : 'open'}
-                            labelOverride={rec.resolved ? 'Resolved' : 'Unresolved'}
-                          />
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <StatusBadge
+                              status={
+                                rec.resolved ? rec.policy_action || 'resolved' : 'open'
+                              }
+                              labelOverride={
+                                rec.resolved
+                                  ? rec.policy_action === 'credit_received'
+                                    ? 'Credited & Resolved'
+                                    : rec.policy_action === 'dismiss'
+                                      ? 'Dismissed'
+                                      : 'Resolved'
+                                  : 'Unresolved'
+                              }
+                            />
+                          </div>
+                          {rec.resolved_at ? (
+                            <p className="mt-1 font-mono text-[10px] text-slate-500">
+                              {formatDateTime(rec.resolved_at)}
+                            </p>
+                          ) : null}
                           {rec.resolution_note ? (
                             <p className="mt-1 max-w-xs text-[11px] text-slate-400">
                               {rec.resolution_note}
@@ -1179,6 +1388,47 @@ export function AdvertisersPage() {
                         </td>
                         <td className="px-5 py-3 text-right font-mono tabular-nums text-slate-400">
                           {formatDateTime(rec.created_at)}
+                        </td>
+                        <td className="px-5 py-3 text-right">
+                          {!rec.resolved ? (
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const prefill = rec.received_usd ?? rec.expected_usd ?? '';
+                                  setRecCreditUsd(
+                                    prefill !== '' && prefill !== null ? String(prefill) : '',
+                                  );
+                                  setRecNote('');
+                                  setRecActionTarget({
+                                    log: rec,
+                                    policyAction: 'credit_received',
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 whitespace-nowrap"
+                              >
+                                <CheckCircle2 className="h-3 w-3" />
+                                <span>Manual Credit & Resolve</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRecCreditUsd('');
+                                  setRecNote('');
+                                  setRecActionTarget({
+                                    log: rec,
+                                    policyAction: 'dismiss',
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800/70 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-700 whitespace-nowrap"
+                              >
+                                <XCircle className="h-3 w-3" />
+                                <span>Dismiss</span>
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-500">Closed</span>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -1193,23 +1443,50 @@ export function AdvertisersPage() {
       {/* TAB 4: SUBMISSION OVERSIGHT (READ-ONLY) */}
       {activeTab === 'submissions' && visibleTabs.includes('submissions') ? (
         <div className="space-y-5">
-          <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-3 text-xs text-indigo-200">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-3 text-xs text-indigo-200">
             <div className="flex items-start gap-2.5">
               <Bot className="mt-0.5 h-4 w-4 shrink-0 text-indigo-300" />
-              <p>
-                <span className="font-semibold">Read-Only Oversight:</span> Advertiser-funded task
-                proofs are reviewed, approved, or rejected exclusively by the owning advertiser in
-                the Payvora Advertiser Bot to protect escrow accounting isolation.
-              </p>
+              <div>
+                <p>
+                  <span className="font-semibold">Read-Only Oversight ({slaHours}h SLA):</span>{' '}
+                  Advertiser-funded task proofs are reviewed exclusively by the owning advertiser in
+                  the Advertiser Bot. Unreviewed pending submissions exceeding {slaHours}h are
+                  auto-approved by the SLA cron.
+                </p>
+                {stalePendingCount > 0 ? (
+                  <p className="mt-1 font-semibold text-amber-300">
+                    ⚠ {formatNumber(stalePendingCount)} pending submission
+                    {stalePendingCount === 1 ? ' has' : 's have'} exceeded the {slaHours}-hour SLA
+                    window.
+                  </p>
+                ) : null}
+              </div>
             </div>
+
+            {canRunSlaCheck ? (
+              <button
+                type="button"
+                disabled={runningSlaCheck}
+                onClick={() => void handleRunSlaCheck()}
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3.5 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-50 whitespace-nowrap"
+              >
+                <Clock className={`h-3.5 w-3.5 ${runningSlaCheck ? 'animate-spin' : ''}`} />
+                <span>
+                  {runningSlaCheck ? 'Running Auto-SLA...' : `Run ${slaHours}h Auto-Approve Check`}
+                </span>
+              </button>
+            ) : null}
           </div>
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             <div className="overflow-hidden fintech-card rounded-xl lg:col-span-7">
-              <div className="border-b border-slate-800/80 px-5 py-3.5">
+              <div className="flex items-center justify-between border-b border-slate-800/80 px-5 py-3.5">
                 <h2 className="text-sm font-semibold text-slate-100">
                   Worker Submissions on Advertiser Tasks
                 </h2>
+                <span className="font-mono text-xs text-slate-400">
+                  {formatNumber(advSubmissions.length)} loaded
+                </span>
               </div>
               {subOversightLoading ? (
                 <TableSkeleton rows={5} cols={4} />
@@ -1237,11 +1514,36 @@ export function AdvertisersPage() {
                         }`}
                       >
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-medium text-slate-100">
-                            {sub.task?.title || sub.task_id}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="truncate text-sm font-medium text-slate-100">
+                              {sub.task?.title || sub.task_id}
+                            </p>
+                            {sub.is_duplicate_proof ? (
+                              <span className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 whitespace-nowrap">
+                                <AlertTriangle className="h-2.5 w-2.5" />
+                                <span>Reused Proof ×{sub.duplicate_hash_count ?? 2}</span>
+                              </span>
+                            ) : null}
+                            {sub.status === 'pending' && sub.sla_overdue ? (
+                              <span className="inline-flex items-center gap-1 rounded border border-red-500/40 bg-red-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-red-300 whitespace-nowrap">
+                                <Clock className="h-2.5 w-2.5" />
+                                <span>Overdue ≥{slaHours}h</span>
+                              </span>
+                            ) : sub.status === 'pending' &&
+                              typeof sub.sla_remaining_hours === 'number' ? (
+                              <span className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 whitespace-nowrap">
+                                <Clock className="h-2.5 w-2.5" />
+                                <span>{sub.sla_remaining_hours}h left</span>
+                              </span>
+                            ) : null}
+                          </div>
                           <p className="mt-0.5 text-xs text-slate-400">
                             Worker: {workerLabel} · {formatDateTime(sub.created_at)}
+                            {sub.proof_hash ? (
+                              <span className="ml-2 font-mono text-[10px] text-slate-500">
+                                #{sub.proof_hash.slice(0, 12)}
+                              </span>
+                            ) : null}
                           </p>
                         </div>
                         <div className="flex items-center gap-3 shrink-0">
@@ -1274,9 +1576,45 @@ export function AdvertisersPage() {
                           )}
                         </span>
                       </p>
+                      {selectedAdvSub.status === 'pending' ? (
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          {selectedAdvSub.sla_overdue ? (
+                            <span className="inline-flex items-center gap-1 rounded border border-red-500/40 bg-red-500/15 px-2 py-0.5 text-[11px] font-semibold text-red-300">
+                              <Clock className="h-3 w-3" />
+                              <span>
+                                Overdue ≥{slaHours}h ({selectedAdvSub.hours_pending ?? slaHours}h
+                                pending)
+                              </span>
+                            </span>
+                          ) : typeof selectedAdvSub.sla_remaining_hours === 'number' ? (
+                            <span className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 font-mono text-[11px] text-slate-300">
+                              <Clock className="h-3 w-3" />
+                              <span>{selectedAdvSub.sla_remaining_hours}h left before SLA</span>
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </div>
                     <StatusBadge status={selectedAdvSub.status} />
                   </div>
+
+                  {selectedAdvSub.is_duplicate_proof ? (
+                    <div className="rounded-lg border border-amber-500/40 bg-amber-500/15 p-3 text-xs text-amber-200">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-amber-300">
+                          <AlertTriangle className="h-4 w-4 shrink-0" />
+                          <span>
+                            Reused Proof ×{selectedAdvSub.duplicate_hash_count ?? 2}
+                          </span>
+                        </span>
+                        {selectedAdvSub.proof_hash ? (
+                          <span className="rounded border border-amber-500/30 bg-black/30 px-2 py-0.5 font-mono text-[11px] text-amber-200">
+                            #{selectedAdvSub.proof_hash.slice(0, 12)}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : null}
 
                   <div className="rounded-lg border border-slate-800 bg-[#060913] p-4">
                     <p className="mb-2 text-xs font-medium text-slate-400">Submitted Proof</p>
@@ -1330,7 +1668,8 @@ export function AdvertisersPage() {
                   </div>
 
                   <div className="rounded-lg border border-slate-800 bg-[#060913] px-3.5 py-2.5 text-xs text-slate-300">
-                    Managed exclusively by Advertiser Bot review queue.
+                    Managed exclusively by Advertiser Bot review queue (auto-approved after{' '}
+                    {slaHours}h if unreviewed).
                   </div>
                 </div>
               ) : (
@@ -1361,6 +1700,7 @@ export function AdvertisersPage() {
                     <tr>
                       <th className="px-5 py-3">Submission ID</th>
                       <th className="px-5 py-3">Advertiser ID</th>
+                      <th className="px-5 py-3">Reviewer</th>
                       <th className="px-5 py-3">Decision</th>
                       <th className="px-5 py-3">Reason</th>
                       <th className="px-5 py-3 text-right">Reviewed</th>
@@ -1374,6 +1714,15 @@ export function AdvertisersPage() {
                         </td>
                         <td className="px-5 py-3 font-mono text-slate-400">
                           {rev.advertiser_id ? rev.advertiser_id.slice(0, 12) : '—'}
+                        </td>
+                        <td className="px-5 py-3">
+                          {rev.reviewer_type === 'system_sla' ? (
+                            <StatusBadge status="system_sla" labelOverride="72h Auto-SLA" />
+                          ) : (
+                            <span className="inline-flex items-center rounded border border-slate-700 bg-slate-800/70 px-2 py-0.5 text-[11px] font-medium text-slate-300">
+                              Advertiser
+                            </span>
+                          )}
                         </td>
                         <td className="px-5 py-3">
                           <StatusBadge status={rev.decision} />
@@ -1882,6 +2231,120 @@ export function AdvertisersPage() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Resolve / Dismiss Deposit Discrepancy Modal */}
+      <Modal
+        open={Boolean(recActionTarget)}
+        title={
+          recActionTarget?.policyAction === 'credit_received'
+            ? 'Manual Credit & Resolve Discrepancy'
+            : 'Dismiss Payment Discrepancy'
+        }
+        subtitle={
+          recActionTarget
+            ? `${(recActionTarget.log.provider || 'Provider').toUpperCase()} · ${recActionTarget.log.discrepancy_type}`
+            : undefined
+        }
+        onClose={() => {
+          if (!resolvingRec) setRecActionTarget(null);
+        }}
+        busy={resolvingRec}
+      >
+        {recActionTarget ? (
+          <form onSubmit={(e) => void handleConfirmReconciliation(e)} className="space-y-4">
+            <div className="grid grid-cols-2 gap-3 rounded-lg border border-slate-800 bg-[#060913] p-3.5 text-xs">
+              <div>
+                <p className="text-slate-400">Expected USD</p>
+                <p className="mt-1 font-mono font-semibold text-slate-100">
+                  {recActionTarget.log.expected_usd !== null &&
+                  recActionTarget.log.expected_usd !== undefined
+                    ? formatUsd(recActionTarget.log.expected_usd)
+                    : '—'}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-400">Received USD</p>
+                <p className="mt-1 font-mono font-semibold text-amber-300">
+                  {recActionTarget.log.received_usd !== null &&
+                  recActionTarget.log.received_usd !== undefined
+                    ? formatUsd(recActionTarget.log.received_usd)
+                    : '—'}
+                </p>
+              </div>
+            </div>
+
+            {recActionTarget.policyAction === 'credit_received' ? (
+              <div>
+                <label
+                  htmlFor="rec-credit-usd"
+                  className="mb-1 block text-xs font-medium text-slate-300"
+                >
+                  Confirmed Credit Amount (USD) <span className="text-red-400">*</span>
+                </label>
+                <input
+                  id="rec-credit-usd"
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  value={recCreditUsd}
+                  onChange={(e) => setRecCreditUsd(e.target.value)}
+                  placeholder="10.00"
+                  className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
+                />
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Eq: {formatCoins(usdToCoins(recCreditUsd))} · Credits advertiser available wallet
+                  and marks log resolved.
+                </p>
+              </div>
+            ) : null}
+
+            <div>
+              <label htmlFor="rec-note" className="mb-1 block text-xs font-medium text-slate-300">
+                Admin Resolution Note {recActionTarget.policyAction === 'dismiss' ? '(Optional)' : '(Optional)'}
+              </label>
+              <textarea
+                id="rec-note"
+                rows={3}
+                value={recNote}
+                onChange={(e) => setRecNote(e.target.value)}
+                placeholder={
+                  recActionTarget.policyAction === 'credit_received'
+                    ? 'Verified on-chain settlement and credited confirmed USD amount'
+                    : 'Duplicate webhook alert / no funds received on-chain'
+                }
+                className="w-full rounded-lg border border-slate-800 bg-[#060913] p-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex justify-end gap-3 pt-1">
+              <button
+                type="button"
+                disabled={resolvingRec}
+                onClick={() => setRecActionTarget(null)}
+                className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={resolvingRec}
+                className={`rounded-lg px-4 py-2 text-xs font-semibold text-white disabled:opacity-50 ${
+                  recActionTarget.policyAction === 'credit_received'
+                    ? 'bg-emerald-600 hover:bg-emerald-500'
+                    : 'bg-slate-700 hover:bg-slate-600'
+                }`}
+              >
+                {resolvingRec
+                  ? 'Saving...'
+                  : recActionTarget.policyAction === 'credit_received'
+                    ? 'Credit & Resolve'
+                    : 'Confirm Dismiss'}
+              </button>
+            </div>
+          </form>
+        ) : null}
       </Modal>
     </div>
   );

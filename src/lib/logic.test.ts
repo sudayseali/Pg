@@ -8,12 +8,16 @@ import {
   ROLE_PERMISSION_MATRIX,
 } from './rbac';
 import {
+  buildCsvContent,
   coinsToUsd,
+  escapeCsvCell,
+  formatAmountByUnit,
   formatCoins,
   formatUsd,
   formatUsdAsCoins,
   generateIdempotencyKey,
   getAdvertiserWalletMetrics,
+  getFraudFlagCount,
   getTaskCompletedCount,
   getTaskRewardCoins,
   isAdvertiserTask,
@@ -446,5 +450,30 @@ test('RBAC: /advertisers route and tab visibility strictly enforce role permissi
   assert.deepEqual(getVisibleAdvertiserTabs(undefined), []);
 });
 
+test('CSV formula neutralization prefixes dangerous starting characters and quotes commas/newlines', () => {
+  assert.equal(escapeCsvCell('=CMD("calc")'), `"'=CMD(""calc"")"`);
+  assert.equal(escapeCsvCell('+123456'), "'+123456");
+  assert.equal(escapeCsvCell('-SUM(A1:A2)'), "'-SUM(A1:A2)");
+  assert.equal(escapeCsvCell('@malicious'), "'@malicious");
+  assert.equal(escapeCsvCell('\t=1+1'), "'\t=1+1");
+  assert.equal(escapeCsvCell('  =HYPERLINK("https://evil.test")'), `"'  =HYPERLINK(""https://evil.test"")"`);
+  assert.equal(escapeCsvCell('safe, value'), '"safe, value"');
 
+  const csv = buildCsvContent(['User', 'Amount'], [['=1+1', 12.5]]);
+  assert.equal(csv, "User,Amount\n'=1+1,12.5");
+});
 
+test('Fraud flag counter handles integer fraud_flags, numeric strings, and null safely', () => {
+  assert.equal(getFraudFlagCount(0), 0);
+  assert.equal(getFraudFlagCount(3), 3);
+  assert.equal(getFraudFlagCount('2'), 2);
+  assert.equal(getFraudFlagCount(-1), 0);
+  assert.equal(getFraudFlagCount(null), 0);
+  assert.equal(getFraudFlagCount(undefined), 0);
+});
+
+test('formatAmountByUnit renders USD or Coins cleanly at 1,000 Coins = $1 USD', () => {
+  assert.equal(formatAmountByUnit(1.25, 'usd'), '$1.25');
+  assert.equal(formatAmountByUnit(1.25, 'coins'), '1,250 Coins');
+  assert.equal(formatAmountByUnit(0.005, 'coins'), '5 Coins');
+});
