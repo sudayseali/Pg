@@ -5,6 +5,8 @@ import {
   Bot,
   CheckCircle2,
   Code2,
+  Eye,
+  EyeOff,
   Plus,
   RefreshCw,
   Save,
@@ -15,8 +17,15 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { adminApi } from '../lib/adminApi';
 import { hasPermission } from '../lib/rbac';
-import { formatCoins, formatDateTime, formatNumber, usdToCoins } from '../lib/formatters';
+import {
+  formatCoins,
+  formatDateTime,
+  formatNumber,
+  normalizeGatewayHealth,
+  usdToCoins,
+} from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
+import { AdvertiserDepositGatewaysCard } from '../components/advertisers/AdvertiserDepositGatewaysCard';
 import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { TableSkeleton } from '../components/ui/Skeletons';
@@ -1041,7 +1050,16 @@ export function SettingsPage() {
           <>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {integrationItems.map((item) => {
-                const configured = Boolean(systemHealth?.integrations?.[item.key]);
+                const rawEntry = systemHealth?.integrations?.[item.key];
+                const isGateway = item.key === 'nowpayments' || item.key === 'faucetpay';
+                const gatewayHealth = normalizeGatewayHealth(
+                  typeof rawEntry === 'boolean' || (rawEntry && typeof rawEntry === 'object')
+                    ? rawEntry
+                    : false,
+                );
+                const configured = gatewayHealth.configured;
+                const showVisibility = isGateway && gatewayHealth.enabled !== undefined;
+
                 return (
                   <div
                     key={item.key}
@@ -1051,20 +1069,44 @@ export function SettingsPage() {
                       <p className="text-xs font-semibold text-slate-100">{item.label}</p>
                       <p className="mt-0.5 text-[11px] text-slate-400">{item.subtitle}</p>
                     </div>
-                    <span
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
-                        configured
-                          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                          : 'border-red-500/30 bg-red-500/10 text-red-300'
-                      }`}
-                    >
-                      {configured ? (
-                        <CheckCircle2 className="h-3 w-3" />
-                      ) : (
-                        <XCircle className="h-3 w-3" />
-                      )}
-                      <span>{configured ? 'Configured' : 'Missing'}</span>
-                    </span>
+                    <div className="flex shrink-0 flex-col items-end gap-1.5">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                          configured
+                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                            : 'border-red-500/30 bg-red-500/10 text-red-300'
+                        }`}
+                      >
+                        {configured ? (
+                          <CheckCircle2 className="h-3 w-3" />
+                        ) : (
+                          <XCircle className="h-3 w-3" />
+                        )}
+                        <span>{configured ? 'Configured' : 'Missing'}</span>
+                      </span>
+
+                      {showVisibility ? (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                            gatewayHealth.enabled
+                              ? 'border-blue-500/30 bg-blue-500/10 text-sky-300'
+                              : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                          }`}
+                        >
+                          {gatewayHealth.enabled ? (
+                            <>
+                              <Eye className="h-2.5 w-2.5" />
+                              <span>Visible in Bot</span>
+                            </>
+                          ) : (
+                            <>
+                              <EyeOff className="h-2.5 w-2.5" />
+                              <span>Hidden by Admin</span>
+                            </>
+                          )}
+                        </span>
+                      ) : null}
+                    </div>
                   </div>
                 );
               })}
@@ -1083,6 +1125,14 @@ export function SettingsPage() {
           </>
         )}
       </div>
+
+      {/* Advertiser Deposit Gateways Panel */}
+      <AdvertiserDepositGatewaysCard
+        onSaved={() => {
+          void loadSystemHealth(false);
+          void loadSettings();
+        }}
+      />
 
       <div className="fintech-card overflow-hidden rounded-xl">
         {loading ? (

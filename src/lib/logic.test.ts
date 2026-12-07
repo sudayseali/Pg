@@ -23,6 +23,7 @@ import {
   isAdvertiserTask,
   isImageUrl,
   isRejectedTelegramEmail,
+  normalizeGatewayHealth,
   normalizeTaskCategory,
   parseAllowedCountriesInput,
   parseAutoTelegramProof,
@@ -476,4 +477,31 @@ test('formatAmountByUnit renders USD or Coins cleanly at 1,000 Coins = $1 USD', 
   assert.equal(formatAmountByUnit(1.25, 'usd'), '$1.25');
   assert.equal(formatAmountByUnit(1.25, 'coins'), '1,250 Coins');
   assert.equal(formatAmountByUnit(0.005, 'coins'), '5 Coins');
+});
+
+test('normalizeGatewayHealth handles boolean and object gateway health payloads accurately', () => {
+  assert.deepEqual(normalizeGatewayHealth(true), { configured: true });
+  assert.deepEqual(normalizeGatewayHealth(false), { configured: false });
+  assert.deepEqual(normalizeGatewayHealth({ configured: true, enabled: false }), {
+    configured: true,
+    enabled: false,
+  });
+  assert.deepEqual(
+    normalizeGatewayHealth({
+      apiKeyConfigured: true,
+      ipnSecretConfigured: true,
+      enabled: true,
+    }),
+    { configured: true, enabled: true },
+  );
+  assert.deepEqual(
+    normalizeGatewayHealth({
+      merchantUsernameConfigured: true,
+      merchantApiKeyConfigured: false,
+      ipnSecretConfigured: true,
+      enabled: false,
+    }),
+    { configured: false, enabled: false },
+  );
+  assert.deepEqual(normalizeGatewayHealth(undefined), { configured: false });
 });

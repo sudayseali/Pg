@@ -5,6 +5,7 @@ import type {
   AdvertiserAnalytics,
   AdvertiserCampaignRecord,
   AdvertiserCampaignStatus,
+  AdvertiserDepositSettingsResponse,
   AdvertiserDetailsResponse,
   AdvertiserRecord,
   AdvertiserReviewLog,
@@ -43,6 +44,7 @@ import type {
   SupportMessageStatus,
   SuspendFraudClusterResponse,
   SystemHealthResponse,
+  UpdateAdvertiserDepositSettingsResponse,
   UserDetailsResponse,
 } from '../types/admin';
 
@@ -462,6 +464,20 @@ export const adminApi = {
 
   getPaymentWebhookLogs: () =>
     callAdminApi<{ webhookLogs: PaymentWebhookLog[] }>('get_payment_webhook_logs'),
+
+  getAdvertiserDepositSettings: () =>
+    callAdminApi<AdvertiserDepositSettingsResponse>('get_advertiser_deposit_settings', {}),
+
+  updateAdvertiserDepositSettings: (params: {
+    enableNowpaymentsDeposit: boolean;
+    enableFaucetpayDeposit: boolean;
+    minDepositUsd: number;
+    maxDepositUsd: number;
+  }) =>
+    callAdminApi<UpdateAdvertiserDepositSettingsResponse>(
+      'update_advertiser_deposit_settings',
+      params,
+    ),
 
   // J. Fraud Radar & IP Risk Cache
   getFraudRadar: () => callAdminApi<FraudRadarResponse>('get_fraud_radar', {}),

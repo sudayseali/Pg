@@ -46,6 +46,7 @@ import {
   usdToCoins,
 } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
+import { AdvertiserDepositGatewaysCard } from '../components/advertisers/AdvertiserDepositGatewaysCard';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { Pagination } from '../components/ui/Pagination';
 import { Modal } from '../components/ui/Modal';
@@ -80,6 +81,7 @@ export function AdvertisersPage() {
 
   const canAccessPage = canAccessRoute(admin?.role, '/advertisers');
   const canViewDashboard = hasPermission(admin?.role, 'view_dashboard');
+  const canManageSettings = hasPermission(admin?.role, 'manage_settings');
   const visibleTabs = useMemo(() => getVisibleAdvertiserTabs(admin?.role), [admin?.role]);
   const canAdvTab = visibleTabs.includes('advertisers');
   const canCampTab = visibleTabs.includes('campaigns');
@@ -1159,6 +1161,8 @@ export function AdvertisersPage() {
       {/* TAB 3: DEPOSITS & RECONCILIATIONS */}
       {activeTab === 'deposits' && visibleTabs.includes('deposits') ? (
         <div className="space-y-6">
+          {canManageSettings ? <AdvertiserDepositGatewaysCard /> : null}
+
           <div className="fintech-card flex flex-wrap items-center justify-between gap-3 rounded-xl p-3.5">
             <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-[#060913] p-1">
               {(['all', 'nowpayments', 'faucetpay'] as const).map((prov) => (

@@ -1,4 +1,4 @@
-import type { AdvertiserWallet, ApiEnvelope } from '../types/admin';
+import type { AdvertiserWallet, ApiEnvelope, PaymentGatewayHealthStatus } from '../types/admin';
 
 export class StructuredApiError extends Error {
   code: string;
@@ -403,4 +403,41 @@ export function parseAllowedCountriesInput(raw: string): {
   return { valid: true, countries: normalized };
 }
 
+export function normalizeGatewayHealth(
+  entry: boolean | PaymentGatewayHealthStatus | null | undefined,
+): { configured: boolean; enabled?: boolean } {
+  if (typeof entry === 'boolean') {
+    return { configured: entry };
+  }
+  if (!entry || typeof entry !== 'object') {
+    return { configured: false };
+  }
 
+  const enabled = typeof entry.enabled === 'boolean' ? entry.enabled : undefined;
+  if (typeof entry.configured === 'boolean') {
+    return { configured: entry.configured, enabled };
+  }
+
+  if (
+    entry.merchantUsernameConfigured !== undefined ||
+    entry.merchantApiKeyConfigured !== undefined
+  ) {
+    return {
+      configured: Boolean(
+        entry.merchantUsernameConfigured &&
+          entry.merchantApiKeyConfigured &&
+          entry.ipnSecretConfigured,
+      ),
+      enabled,
+    };
+  }
+
+  if (entry.apiKeyConfigured !== undefined || entry.ipnSecretConfigured !== undefined) {
+    return {
+      configured: Boolean(entry.apiKeyConfigured && entry.ipnSecretConfigured),
+      enabled,
+    };
+  }
+
+  return { configured: false, enabled };
+}

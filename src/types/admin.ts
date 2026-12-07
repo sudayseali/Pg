@@ -833,11 +833,21 @@ export interface SendAdminBroadcastResponse {
 // System Health & Webhook Probe Types
 // ==========================================
 
+export interface PaymentGatewayHealthStatus {
+  configured?: boolean;
+  enabled?: boolean;
+  apiKeyConfigured?: boolean;
+  ipnSecretConfigured?: boolean;
+  apiUrlConfigured?: boolean;
+  merchantUsernameConfigured?: boolean;
+  merchantApiKeyConfigured?: boolean;
+}
+
 export interface SystemHealthIntegrations {
   telegramWorkerBot: boolean;
   telegramAdvertiserBot: boolean;
-  nowpayments: boolean;
-  faucetpay: boolean;
+  nowpayments: boolean | PaymentGatewayHealthStatus;
+  faucetpay: boolean | PaymentGatewayHealthStatus;
   antiFraud: boolean;
   securityAndCron: boolean;
 }
@@ -858,3 +868,46 @@ export interface SystemHealthResponse {
   checkedAt?: string;
 }
 
+// ==========================================
+// Advertiser Deposit Gateways Settings
+// ==========================================
+
+export interface AdvertiserDepositConfig {
+  enable_nowpayments_deposit: boolean;
+  enable_faucetpay_deposit: boolean;
+  min_deposit_usd: number;
+  max_deposit_usd: number;
+  platform_fee_percent: number;
+  sla_auto_approve_hours: number;
+  support_handle: string;
+}
+
+export interface NowpaymentsProviderStatus {
+  enabled: boolean;
+  apiKeyConfigured: boolean;
+  ipnSecretConfigured: boolean;
+  apiUrlConfigured: boolean;
+}
+
+export interface FaucetpayProviderStatus {
+  enabled: boolean;
+  merchantUsernameConfigured: boolean;
+  merchantApiKeyConfigured: boolean;
+  ipnSecretConfigured: boolean;
+}
+
+export interface AdvertiserDepositProvidersStatus {
+  nowpayments: NowpaymentsProviderStatus;
+  faucetpay: FaucetpayProviderStatus;
+}
+
+export interface AdvertiserDepositSettingsResponse {
+  config: AdvertiserDepositConfig;
+  providers: AdvertiserDepositProvidersStatus;
+  updatedAt: string | null;
+}
+
+export interface UpdateAdvertiserDepositSettingsResponse {
+  config: AdvertiserDepositConfig;
+  message: string;
+}
