@@ -78,9 +78,13 @@ export function SecurityPage() {
   const { admin } = useAuth();
   const { pushToast } = useToast();
 
-  const permitted = hasPermission(admin?.role, 'manage_settings');
+  const canManageSettings = hasPermission(admin?.role, 'manage_settings');
+  const canManageUsers = hasPermission(admin?.role, 'manage_users');
+  const canAccessPage = canManageSettings || canManageUsers;
 
-  const [activeTab, setActiveTab] = useState<SecurityTab>('vpn_policy');
+  const [activeTab, setActiveTab] = useState<SecurityTab>(
+    canManageSettings ? 'vpn_policy' : 'fraud_radar',
+  );
 
   // Policy & VPN State
   const [config, setConfig] = useState<AntiFraudConfig>(DEFAULT_CONFIG);
@@ -90,7 +94,7 @@ export function SecurityPage() {
     anyConfigured: false,
   });
   const [recentBlocks, setRecentBlocks] = useState<VpnBlockEvent[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(canManageSettings);
   const [saving, setSaving] = useState(false);
 
   // Fraud Radar & IP Cache State
@@ -106,8 +110,17 @@ export function SecurityPage() {
   const [flushModalOpen, setFlushModalOpen] = useState(false);
   const [flushingAll, setFlushingAll] = useState(false);
 
+  useEffect(() => {
+    if (!canManageSettings && canManageUsers && activeTab === 'vpn_policy') {
+      setActiveTab('fraud_radar');
+    }
+  }, [canManageSettings, canManageUsers, activeTab]);
+
   const loadConfig = useCallback(async () => {
-    if (!permitted) return;
+    if (!canManageSettings) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const res = await adminApi.getAntiFraudConfig();
@@ -123,10 +136,10 @@ export function SecurityPage() {
     } finally {
       setLoading(false);
     }
-  }, [permitted, pushToast]);
+  }, [canManageSettings, pushToast]);
 
   const loadRadar = useCallback(async () => {
-    if (!permitted) return;
+    if (!canManageUsers && !canManageSettings) return;
     setRadarLoading(true);
     try {
       const res = await adminApi.getFraudRadar();
@@ -145,7 +158,7 @@ export function SecurityPage() {
     } finally {
       setRadarLoading(false);
     }
-  }, [permitted, pushToast]);
+  }, [canManageUsers, canManageSettings, pushToast]);
 
   useEffect(() => {
     void loadConfig();
@@ -161,13 +174,13 @@ export function SecurityPage() {
     );
   }, [radar]);
 
-  if (!permitted) {
+  if (!canAccessPage) {
     return <AccessDenied role={admin?.role} required="Anti-Fraud & VPN Controls" />;
   }
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    if (saving) return;
+    if (!canManageSettings || saving) return;
     setSaving(true);
     try {
       await adminApi.updateAntiFraudConfig(config);
@@ -196,7 +209,7 @@ export function SecurityPage() {
 
   async function handleSuspendClusterConfirm(e: React.FormEvent) {
     e.preventDefault();
-    if (!clusterTarget || suspendingCluster) return;
+    if (!canManageUsers || !clusterTarget || suspendingCluster) return;
     const trimmed = suspendReason.trim();
     if (trimmed.length < 3) {
       setSuspendError('Provide a suspension reason of at least 3 characters.');
@@ -237,7 +250,7 @@ export function SecurityPage() {
   }
 
   async function handleClearSingleIp(entry: FlaggedIpCacheEntry) {
-    if (clearingIpHash) return;
+    if (!canManageSettings || clearingIpHash) return;
     setClearingIpHash(entry.ip_hash);
     try {
       await adminApi.clearIpRiskCache({ ipHash: entry.ip_hash });
@@ -262,7 +275,7 @@ export function SecurityPage() {
   }
 
   async function handleClearExpiredCache() {
-    if (clearingExpired) return;
+    if (!canManageSettings || clearingExpired) return;
     setClearingExpired(true);
     try {
       const res = await adminApi.clearIpRiskCache({ clearExpiredOnly: true });
@@ -288,7 +301,7 @@ export function SecurityPage() {
   }
 
   async function handleFlushAllCache() {
-    if (flushingAll) return;
+    if (!canManageSettings || flushingAll) return;
     setFlushingAll(true);
     try {
       const res = await adminApi.clearIpRiskCache({});
@@ -371,45 +384,49 @@ export function SecurityPage() {
         </div>
 
         <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-[#0B1120] p-1">
-          <button
-            type="button"
-            onClick={() => setActiveTab('vpn_policy')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-              activeTab === 'vpn_policy'
-                ? 'bg-blue-600 text-white'
-                : 'text-slate-400 hover:text-slate-100'
-            }`}
-          >
-            <ShieldCheck className="h-3.5 w-3.5" />
-            <span>VPN & Policy Rules</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('fraud_radar')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-              activeTab === 'fraud_radar'
-                ? 'bg-blue-600 text-white'
-                : 'text-slate-400 hover:text-slate-100'
-            }`}
-          >
-            <Radar className="h-3.5 w-3.5" />
-            <span>Fraud Radar & IP Cache</span>
-            {radarAlertCount > 0 ? (
-              <span
-                className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums ${
-                  activeTab === 'fraud_radar'
-                    ? 'bg-white/20 text-white'
-                    : 'bg-amber-500/90 text-slate-950'
-                }`}
-              >
-                {radarAlertCount}
-              </span>
-            ) : null}
-          </button>
+          {canManageSettings ? (
+            <button
+              type="button"
+              onClick={() => setActiveTab('vpn_policy')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                activeTab === 'vpn_policy'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>VPN & Policy Rules</span>
+            </button>
+          ) : null}
+          {canManageUsers || canManageSettings ? (
+            <button
+              type="button"
+              onClick={() => setActiveTab('fraud_radar')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                activeTab === 'fraud_radar'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              <Radar className="h-3.5 w-3.5" />
+              <span>Fraud Radar & IP Cache</span>
+              {radarAlertCount > 0 ? (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums ${
+                    activeTab === 'fraud_radar'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-amber-500/90 text-slate-950'
+                  }`}
+                >
+                  {radarAlertCount}
+                </span>
+              ) : null}
+            </button>
+          ) : null}
         </div>
       </div>
 
-      {activeTab === 'vpn_policy' ? (
+      {activeTab === 'vpn_policy' && canManageSettings ? (
         <div className="space-y-6">
           {/* Secrets Status Strip */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -532,14 +549,18 @@ export function SecurityPage() {
                   id="max-daily-withdrawals"
                   type="number"
                   min={1}
-                  max={100}
+                  max={20}
                   value={config.max_daily_withdrawals}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const parsed = Number.parseInt(e.target.value, 10);
+                    const clamped = Number.isFinite(parsed)
+                      ? Math.min(20, Math.max(1, parsed))
+                      : 1;
                     setConfig((prev) => ({
                       ...prev,
-                      max_daily_withdrawals: Number.parseInt(e.target.value, 10) || 1,
-                    }))
-                  }
+                      max_daily_withdrawals: clamped,
+                    }));
+                  }}
                   className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100"
                 />
               </div>
@@ -750,25 +771,29 @@ export function SecurityPage() {
                             </div>
                           </td>
                           <td className="px-5 py-3.5 text-right">
-                            <button
-                              type="button"
-                              disabled={targetIds.length === 0}
-                              onClick={() =>
-                                openSuspendModal(
-                                  {
-                                    label: `Shared Wallet (${truncateMiddle(cluster.wallet_address, 10, 6)})`,
-                                    userIds: targetIds,
-                                    users: cluster.users ?? [],
-                                    contextSummary: `${cluster.user_count} accounts linked to wallet ${cluster.wallet_address} (${formatUsd(cluster.total_amount_usd)})`,
-                                  },
-                                  `Multi-account payout abuse on shared wallet ${truncateMiddle(cluster.wallet_address, 10, 6)}`,
-                                )
-                              }
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20 disabled:opacity-40"
-                            >
-                              <Ban className="h-3.5 w-3.5" />
-                              <span>Suspend Cluster</span>
-                            </button>
+                            {canManageUsers ? (
+                              <button
+                                type="button"
+                                disabled={targetIds.length === 0}
+                                onClick={() =>
+                                  openSuspendModal(
+                                    {
+                                      label: `Shared Wallet (${truncateMiddle(cluster.wallet_address, 10, 6)})`,
+                                      userIds: targetIds,
+                                      users: cluster.users ?? [],
+                                      contextSummary: `${cluster.user_count} accounts linked to wallet ${cluster.wallet_address} (${formatUsd(cluster.total_amount_usd)})`,
+                                    },
+                                    `Multi-account payout abuse on shared wallet ${truncateMiddle(cluster.wallet_address, 10, 6)}`,
+                                  )
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20 disabled:opacity-40"
+                              >
+                                <Ban className="h-3.5 w-3.5" />
+                                <span>Suspend Cluster</span>
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-slate-500">View only</span>
+                            )}
                           </td>
                         </tr>
                       );
@@ -858,25 +883,29 @@ export function SecurityPage() {
                             </div>
                           </td>
                           <td className="px-5 py-3.5 text-right">
-                            <button
-                              type="button"
-                              disabled={targetIds.length === 0}
-                              onClick={() =>
-                                openSuspendModal(
-                                  {
-                                    label: `Reused Proof (${cluster.proof_hash.slice(0, 12)})`,
-                                    userIds: targetIds,
-                                    users: cluster.users ?? [],
-                                    contextSummary: `${cluster.user_count} accounts submitted identical proof hash ${cluster.proof_hash.slice(0, 16)} (${cluster.submission_count} total submissions)`,
-                                  },
-                                  `Multi-account duplicate proof submission (${cluster.proof_hash.slice(0, 12)})`,
-                                )
-                              }
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20 disabled:opacity-40"
-                            >
-                              <Ban className="h-3.5 w-3.5" />
-                              <span>Suspend Cluster</span>
-                            </button>
+                            {canManageUsers ? (
+                              <button
+                                type="button"
+                                disabled={targetIds.length === 0}
+                                onClick={() =>
+                                  openSuspendModal(
+                                    {
+                                      label: `Reused Proof (${cluster.proof_hash.slice(0, 12)})`,
+                                      userIds: targetIds,
+                                      users: cluster.users ?? [],
+                                      contextSummary: `${cluster.user_count} accounts submitted identical proof hash ${cluster.proof_hash.slice(0, 16)} (${cluster.submission_count} total submissions)`,
+                                    },
+                                    `Multi-account duplicate proof submission (${cluster.proof_hash.slice(0, 12)})`,
+                                  )
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20 disabled:opacity-40"
+                              >
+                                <Ban className="h-3.5 w-3.5" />
+                                <span>Suspend Cluster</span>
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-slate-500">View only</span>
+                            )}
                           </td>
                         </tr>
                       );
@@ -975,26 +1004,28 @@ export function SecurityPage() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={clearingExpired || radarLoading}
-                  onClick={() => void handleClearExpiredCache()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#060913] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-800 disabled:opacity-50"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${clearingExpired ? 'animate-spin' : ''}`} />
-                  <span>{clearingExpired ? 'Clearing...' : 'Clear Expired Cache'}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={flushingAll || radarLoading || radar.flaggedIpCache.length === 0}
-                  onClick={() => setFlushModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20 disabled:opacity-40"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Flush Entire IP Cache</span>
-                </button>
-              </div>
+              {canManageSettings ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={clearingExpired || radarLoading}
+                    onClick={() => void handleClearExpiredCache()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#060913] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${clearingExpired ? 'animate-spin' : ''}`} />
+                    <span>{clearingExpired ? 'Clearing...' : 'Clear Expired Cache'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={flushingAll || radarLoading || radar.flaggedIpCache.length === 0}
+                    onClick={() => setFlushModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20 disabled:opacity-40"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Flush Entire IP Cache</span>
+                  </button>
+                </div>
+              ) : null}
             </div>
 
             {radarLoading ? (
@@ -1037,19 +1068,23 @@ export function SecurityPage() {
                           {formatDateTime(entry.expires_at)}
                         </td>
                         <td className="px-5 py-3 text-right">
-                          <button
-                            type="button"
-                            disabled={clearingIpHash === entry.ip_hash}
-                            onClick={() => void handleClearSingleIp(entry)}
-                            className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300 transition-colors hover:bg-emerald-500/20 disabled:opacity-50"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                            <span>
-                              {clearingIpHash === entry.ip_hash
-                                ? 'Removing...'
-                                : 'Unblock / Delete Entry'}
-                            </span>
-                          </button>
+                          {canManageSettings ? (
+                            <button
+                              type="button"
+                              disabled={clearingIpHash === entry.ip_hash}
+                              onClick={() => void handleClearSingleIp(entry)}
+                              className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300 transition-colors hover:bg-emerald-500/20 disabled:opacity-50"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              <span>
+                                {clearingIpHash === entry.ip_hash
+                                  ? 'Removing...'
+                                  : 'Unblock / Delete Entry'}
+                              </span>
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-slate-500">View only</span>
+                          )}
                         </td>
                       </tr>
                     ))}

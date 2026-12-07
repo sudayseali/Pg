@@ -1188,26 +1188,46 @@ export function OffersPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60">
-                    {syncLogs.map((log) => (
-                      <tr key={log.id} className="hover:bg-slate-800/30">
-                        <td className="px-5 py-2.5 font-mono text-slate-200">{log.provider_key}</td>
-                        <td className="px-5 py-2.5">
-                          <StatusBadge status={log.status} />
-                        </td>
-                        <td className="px-5 py-2.5 text-right font-mono tabular-nums text-slate-300">
-                          {formatNumber(log.offers_fetched)} / {formatNumber(log.offers_upserted)}
-                        </td>
-                        <td className="px-5 py-2.5 text-right font-mono tabular-nums text-slate-400">
-                          {log.duration_ms ? `${log.duration_ms}ms` : '—'}
-                        </td>
-                        <td className="max-w-xs truncate px-5 py-2.5 text-red-400">
-                          {log.error_message || '—'}
-                        </td>
-                        <td className="px-5 py-2.5 text-right font-mono tabular-nums text-slate-400">
-                          {formatDateTime(log.created_at)}
-                        </td>
-                      </tr>
-                    ))}
+                    {syncLogs.map((log) => {
+                      const syncStatus = log.sync_status ?? log.status ?? 'unknown';
+                      const fetched = log.offers_received ?? log.offers_fetched ?? 0;
+                      const upserted =
+                        log.offers_upserted ??
+                        (log.offers_created ?? 0) + (log.offers_updated ?? 0);
+                      const computedDurationMs =
+                        log.started_at && log.finished_at
+                          ? Math.max(
+                              0,
+                              new Date(log.finished_at).getTime() -
+                                new Date(log.started_at).getTime(),
+                            )
+                          : log.duration_ms;
+                      const timestamp = log.started_at ?? log.finished_at ?? log.created_at;
+                      return (
+                        <tr key={log.id} className="hover:bg-slate-800/30">
+                          <td className="px-5 py-2.5 font-mono text-slate-200">
+                            {log.provider_key}
+                          </td>
+                          <td className="px-5 py-2.5">
+                            <StatusBadge status={syncStatus} />
+                          </td>
+                          <td className="px-5 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                            {formatNumber(fetched)} / {formatNumber(upserted)}
+                          </td>
+                          <td className="px-5 py-2.5 text-right font-mono tabular-nums text-slate-400">
+                            {computedDurationMs !== undefined && computedDurationMs !== null
+                              ? `${formatNumber(computedDurationMs)}ms`
+                              : '—'}
+                          </td>
+                          <td className="max-w-xs truncate px-5 py-2.5 text-red-400">
+                            {log.error_message || '—'}
+                          </td>
+                          <td className="px-5 py-2.5 text-right font-mono tabular-nums text-slate-400">
+                            {formatDateTime(timestamp)}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

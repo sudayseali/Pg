@@ -82,6 +82,7 @@ export function AdvertisersPage() {
   const canAccessPage = canAccessRoute(admin?.role, '/advertisers');
   const canViewDashboard = hasPermission(admin?.role, 'view_dashboard');
   const canManageSettings = hasPermission(admin?.role, 'manage_settings');
+  const canManageBalances = hasPermission(admin?.role, 'manage_balances');
   const visibleTabs = useMemo(() => getVisibleAdvertiserTabs(admin?.role), [admin?.role]);
   const canAdvTab = visibleTabs.includes('advertisers');
   const canCampTab = visibleTabs.includes('campaigns');
@@ -138,8 +139,7 @@ export function AdvertisersPage() {
   const [campReason, setCampReason] = useState('');
   const [updatingCampaign, setUpdatingCampaign] = useState(false);
 
-  const canRunSlaCheck =
-    admin?.role === 'super_admin' || admin?.role === 'admin' || admin?.role === 'moderator';
+  const canRunSlaCheck = hasPermission(admin?.role, 'manage_tasks');
 
   // 3. Deposits & Reconciliations
   const [depProviderFilter, setDepProviderFilter] = useState<'all' | 'nowpayments' | 'faucetpay'>(
@@ -1000,7 +1000,10 @@ export function AdvertisersPage() {
                   <tbody className="divide-y divide-slate-800/60">
                     {campaigns.map((camp) => {
                       const rewardUsd =
-                        camp.reward_per_completion_usd ?? camp.task?.reward ?? 0;
+                        camp.reward_per_worker ??
+                        camp.reward_per_completion_usd ??
+                        camp.task?.reward ??
+                        0;
                       const rewardCoins =
                         camp.reward_per_completion_coins ??
                         camp.task?.reward_coins ??
@@ -1009,11 +1012,19 @@ export function AdvertisersPage() {
                         camp.current_completions ?? camp.task?.current_completions ?? 0;
                       const maxSlots = Math.max(
                         1,
-                        camp.max_completions ?? camp.task?.max_completions ?? 1,
+                        camp.total_slots ??
+                          camp.max_completions ??
+                          camp.task?.max_completions ??
+                          1,
                       );
                       const pct = Math.min(100, Math.round((completed / maxSlots) * 100));
                       const canModerate =
                         camp.status !== 'completed' && camp.status !== 'cancelled';
+                      const campCategory = camp.category ?? camp.task?.category;
+                      const grossBudget = camp.gross_budget ?? camp.total_budget_usd ?? 0;
+                      const reservedRemaining =
+                        camp.reserved_remaining ?? camp.reserved_usd ?? 0;
+                      const spentAmount = camp.spent_amount ?? camp.spent_usd ?? 0;
 
                       return (
                         <tr key={camp.id} className="hover:bg-slate-800/30">
@@ -1023,7 +1034,7 @@ export function AdvertisersPage() {
                             </p>
                             <p className="mt-0.5 font-mono text-[11px] text-slate-400">
                               {camp.id.slice(0, 12)}
-                              {camp.task?.category ? ` · ${camp.task.category}` : ''}
+                              {campCategory ? ` · ${campCategory}` : ''}
                             </p>
                             {camp.flag_reason ? (
                               <p className="mt-1 text-[11px] text-amber-300">{camp.flag_reason}</p>
@@ -1048,15 +1059,9 @@ export function AdvertisersPage() {
                             <p className="text-[11px] text-slate-500">{formatUsd(rewardUsd)}</p>
                           </td>
                           <td className="px-5 py-3.5 text-right font-mono text-xs tabular-nums">
-                            <p className="text-slate-100">
-                              Budget: {formatUsd(camp.total_budget_usd ?? 0)}
-                            </p>
-                            <p className="text-indigo-300">
-                              Res: {formatUsd(camp.reserved_usd ?? 0)}
-                            </p>
-                            <p className="text-emerald-400">
-                              Spent: {formatUsd(camp.spent_usd ?? 0)}
-                            </p>
+                            <p className="text-slate-100">Budget: {formatUsd(grossBudget)}</p>
+                            <p className="text-indigo-300">Res: {formatUsd(reservedRemaining)}</p>
+                            <p className="text-emerald-400">Spent: {formatUsd(spentAmount)}</p>
                           </td>
                           <td className="px-5 py-3.5">
                             <div className="w-32">
@@ -1196,13 +1201,18 @@ export function AdvertisersPage() {
                 className="h-9 rounded-lg border border-slate-800 bg-[#060913] px-3 text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
               >
                 <option value="all">All Statuses</option>
-                <option value="pending">Pending</option>
-                <option value="paid">Paid</option>
+                <option value="created">Created</option>
+                <option value="waiting">Waiting</option>
+                <option value="confirming">Confirming</option>
                 <option value="confirmed">Confirmed</option>
-                <option value="underpaid">Underpaid</option>
+                <option value="sending">Sending</option>
+                <option value="partially_paid">Partially Paid</option>
                 <option value="overpaid">Overpaid</option>
+                <option value="finished">Finished (Credited)</option>
                 <option value="expired">Expired</option>
                 <option value="failed">Failed</option>
+                <option value="refunded">Refunded</option>
+                <option value="chargeback">Chargeback</option>
               </select>
             </div>
           </div>
@@ -1240,29 +1250,35 @@ export function AdvertisersPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60">
-                    {invoices.map((inv) => (
-                      <tr key={inv.id} className="hover:bg-slate-800/30">
-                        <td className="px-5 py-3">
-                          <p className="font-mono font-medium text-slate-100">
-                            {inv.external_order_id || inv.external_invoice_id || inv.id.slice(0, 12)}
-                          </p>
-                          <p className="font-mono uppercase text-[11px] text-slate-400">
-                            {inv.provider}
-                          </p>
-                        </td>
-                        <td className="px-5 py-3 text-slate-300">
-                          {inv.advertiser?.username
-                            ? `@${inv.advertiser.username}`
-                            : inv.advertiser?.telegram_id
-                              ? `TG: ${inv.advertiser.telegram_id}`
-                              : inv.advertiser_id?.slice(0, 10) || '—'}
-                        </td>
-                        <td className="px-5 py-3 font-mono text-slate-200">
-                          {inv.asset || '—'}
-                          {inv.network ? (
-                            <span className="text-slate-400"> / {inv.network}</span>
-                          ) : null}
-                        </td>
+                    {invoices.map((inv) => {
+                      const orderRef =
+                        inv.external_order_id ||
+                        inv.external_payment_id ||
+                        inv.external_invoice_id ||
+                        inv.id.slice(0, 12);
+                      const assetLabel = inv.expected_asset ?? inv.asset ?? '—';
+                      const networkLabel = inv.expected_network ?? inv.network;
+                      return (
+                        <tr key={inv.id} className="hover:bg-slate-800/30">
+                          <td className="px-5 py-3">
+                            <p className="font-mono font-medium text-slate-100">{orderRef}</p>
+                            <p className="font-mono uppercase text-[11px] text-slate-400">
+                              {inv.provider}
+                            </p>
+                          </td>
+                          <td className="px-5 py-3 text-slate-300">
+                            {inv.advertiser?.username
+                              ? `@${inv.advertiser.username}`
+                              : inv.advertiser?.telegram_id
+                                ? `TG: ${inv.advertiser.telegram_id}`
+                                : inv.advertiser_id?.slice(0, 10) || '—'}
+                          </td>
+                          <td className="px-5 py-3 font-mono text-slate-200">
+                            {assetLabel}
+                            {networkLabel ? (
+                              <span className="text-slate-400"> / {networkLabel}</span>
+                            ) : null}
+                          </td>
                         <td className="px-5 py-3 text-right font-mono tabular-nums text-slate-200">
                           {inv.expected_amount_usd !== null && inv.expected_amount_usd !== undefined
                             ? formatUsd(inv.expected_amount_usd)
@@ -1283,7 +1299,8 @@ export function AdvertisersPage() {
                           {formatDateTime(inv.created_at)}
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1317,125 +1334,141 @@ export function AdvertisersPage() {
                       <th className="px-5 py-3">Discrepancy</th>
                       <th className="px-5 py-3">Provider / Invoice</th>
                       <th className="px-5 py-3 text-right">Expected vs Received</th>
-                      <th className="px-5 py-3">Asset / Network Match</th>
+                      <th className="px-5 py-3">Credited / Asset</th>
                       <th className="px-5 py-3">Resolution</th>
                       <th className="px-5 py-3 text-right">Timestamp</th>
                       <th className="px-5 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60">
-                    {reconciliations.map((rec) => (
-                      <tr key={rec.id} className="hover:bg-slate-800/30">
-                        <td className="px-5 py-3">
-                          <StatusBadge status={rec.discrepancy_type} />
-                          {rec.details ? (
-                            <p className="mt-1 max-w-xs text-[11px] text-slate-400">
-                              {rec.details}
+                    {reconciliations.map((rec) => {
+                      const recNoteText = rec.notes ?? rec.details;
+                      const assetSummary = rec.received_asset || rec.expected_asset;
+                      const networkSummary = rec.received_network || rec.expected_network;
+                      return (
+                        <tr key={rec.id} className="hover:bg-slate-800/30">
+                          <td className="px-5 py-3">
+                            <StatusBadge status={rec.discrepancy_type} />
+                            {recNoteText ? (
+                              <p className="mt-1 max-w-xs text-[11px] text-slate-400">
+                                {recNoteText}
+                              </p>
+                            ) : null}
+                          </td>
+                          <td className="px-5 py-3 font-mono text-slate-300">
+                            <p className="uppercase">{rec.provider || '—'}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {rec.invoice_id ? rec.invoice_id.slice(0, 12) : '—'}
                             </p>
-                          ) : null}
-                        </td>
-                        <td className="px-5 py-3 font-mono text-slate-300">
-                          <p className="uppercase">{rec.provider || '—'}</p>
-                          <p className="text-[11px] text-slate-500">
-                            {rec.invoice_id ? rec.invoice_id.slice(0, 12) : '—'}
-                          </p>
-                        </td>
-                        <td className="px-5 py-3 text-right font-mono tabular-nums">
-                          <p className="text-slate-300">
-                            Exp:{' '}
-                            {rec.expected_usd !== null && rec.expected_usd !== undefined
-                              ? formatUsd(rec.expected_usd)
-                              : '—'}
-                          </p>
-                          <p className="text-amber-300">
-                            Rec:{' '}
-                            {rec.received_usd !== null && rec.received_usd !== undefined
-                              ? formatUsd(rec.received_usd)
-                              : '—'}
-                          </p>
-                        </td>
-                        <td className="px-5 py-3 font-mono text-[11px] text-slate-300">
-                          <p>
-                            Exp: {rec.expected_asset || '—'} / {rec.expected_network || '—'}
-                          </p>
-                          <p className="text-slate-400">
-                            Got: {rec.received_asset || '—'} / {rec.received_network || '—'}
-                          </p>
-                        </td>
-                        <td className="px-5 py-3">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <StatusBadge
-                              status={
-                                rec.resolved ? rec.policy_action || 'resolved' : 'open'
-                              }
-                              labelOverride={
-                                rec.resolved
-                                  ? rec.policy_action === 'credit_received'
-                                    ? 'Credited & Resolved'
-                                    : rec.policy_action === 'dismiss'
-                                      ? 'Dismissed'
-                                      : 'Resolved'
-                                  : 'Unresolved'
-                              }
-                            />
-                          </div>
-                          {rec.resolved_at ? (
-                            <p className="mt-1 font-mono text-[10px] text-slate-500">
-                              {formatDateTime(rec.resolved_at)}
+                          </td>
+                          <td className="px-5 py-3 text-right font-mono tabular-nums">
+                            <p className="text-slate-300">
+                              Exp:{' '}
+                              {rec.expected_usd !== null && rec.expected_usd !== undefined
+                                ? formatUsd(rec.expected_usd)
+                                : '—'}
                             </p>
-                          ) : null}
-                          {rec.resolution_note ? (
-                            <p className="mt-1 max-w-xs text-[11px] text-slate-400">
-                              {rec.resolution_note}
+                            <p className="text-amber-300">
+                              Rec:{' '}
+                              {rec.received_usd !== null && rec.received_usd !== undefined
+                                ? formatUsd(rec.received_usd)
+                                : '—'}
                             </p>
-                          ) : null}
-                        </td>
-                        <td className="px-5 py-3 text-right font-mono tabular-nums text-slate-400">
-                          {formatDateTime(rec.created_at)}
-                        </td>
-                        <td className="px-5 py-3 text-right">
-                          {!rec.resolved ? (
-                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const prefill = rec.received_usd ?? rec.expected_usd ?? '';
-                                  setRecCreditUsd(
-                                    prefill !== '' && prefill !== null ? String(prefill) : '',
-                                  );
-                                  setRecNote('');
-                                  setRecActionTarget({
-                                    log: rec,
-                                    policyAction: 'credit_received',
-                                  });
-                                }}
-                                className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 whitespace-nowrap"
-                              >
-                                <CheckCircle2 className="h-3 w-3" />
-                                <span>Manual Credit & Resolve</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setRecCreditUsd('');
-                                  setRecNote('');
-                                  setRecActionTarget({
-                                    log: rec,
-                                    policyAction: 'dismiss',
-                                  });
-                                }}
-                                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800/70 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-700 whitespace-nowrap"
-                              >
-                                <XCircle className="h-3 w-3" />
-                                <span>Dismiss</span>
-                              </button>
+                          </td>
+                          <td className="px-5 py-3 font-mono text-[11px] text-slate-300">
+                            <p className="font-semibold text-emerald-400">
+                              {rec.credited_usd !== null && rec.credited_usd !== undefined
+                                ? `Credited: ${formatUsd(rec.credited_usd)}`
+                                : 'Credited: —'}
+                            </p>
+                            {assetSummary || networkSummary ? (
+                              <p className="text-slate-400">
+                                {assetSummary || '—'}
+                                {networkSummary ? ` / ${networkSummary}` : ''}
+                              </p>
+                            ) : null}
+                          </td>
+                          <td className="px-5 py-3">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <StatusBadge
+                                status={
+                                  rec.resolved ? rec.policy_action || 'resolved' : 'open'
+                                }
+                                labelOverride={
+                                  rec.resolved
+                                    ? rec.policy_action === 'admin_manual_credit' ||
+                                      rec.policy_action === 'credit_received'
+                                      ? 'Credited & Resolved'
+                                      : rec.policy_action === 'admin_dismissed' ||
+                                          rec.policy_action === 'dismiss'
+                                        ? 'Dismissed'
+                                        : 'Resolved'
+                                    : 'Unresolved'
+                                }
+                              />
                             </div>
-                          ) : (
-                            <span className="text-[11px] text-slate-500">Closed</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                            {rec.resolved_at ? (
+                              <p className="mt-1 font-mono text-[10px] text-slate-500">
+                                {formatDateTime(rec.resolved_at)}
+                              </p>
+                            ) : null}
+                            {rec.resolution_note ? (
+                              <p className="mt-1 max-w-xs text-[11px] text-slate-400">
+                                {rec.resolution_note}
+                              </p>
+                            ) : null}
+                          </td>
+                          <td className="px-5 py-3 text-right font-mono tabular-nums text-slate-400">
+                            {formatDateTime(rec.created_at)}
+                          </td>
+                          <td className="px-5 py-3 text-right">
+                            {!rec.resolved ? (
+                              canManageBalances ? (
+                                <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const prefill = rec.received_usd ?? rec.expected_usd ?? '';
+                                      setRecCreditUsd(
+                                        prefill !== '' && prefill !== null ? String(prefill) : '',
+                                      );
+                                      setRecNote('');
+                                      setRecActionTarget({
+                                        log: rec,
+                                        policyAction: 'credit_received',
+                                      });
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 whitespace-nowrap"
+                                  >
+                                    <CheckCircle2 className="h-3 w-3" />
+                                    <span>Manual Credit & Resolve</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRecCreditUsd('');
+                                      setRecNote('');
+                                      setRecActionTarget({
+                                        log: rec,
+                                        policyAction: 'dismiss',
+                                      });
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800/70 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-700 whitespace-nowrap"
+                                  >
+                                    <XCircle className="h-3 w-3" />
+                                    <span>Dismiss</span>
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-[11px] text-slate-500">View only</span>
+                              )
+                            ) : (
+                              <span className="text-[11px] text-slate-500">Closed</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1542,7 +1575,8 @@ export function AdvertisersPage() {
                             ) : null}
                           </div>
                           <p className="mt-0.5 text-xs text-slate-400">
-                            Worker: {workerLabel} · {formatDateTime(sub.created_at)}
+                            Worker: {workerLabel} ·{' '}
+                            {formatDateTime(sub.submitted_at ?? sub.created_at)}
                             {sub.proof_hash ? (
                               <span className="ml-2 font-mono text-[10px] text-slate-500">
                                 #{sub.proof_hash.slice(0, 12)}
@@ -1572,7 +1606,11 @@ export function AdvertisersPage() {
                         {selectedAdvSub.task?.title || 'Submission Proof'}
                       </h3>
                       <p className="mt-1 text-xs text-slate-400">
-                        Submitted {formatDateTime(selectedAdvSub.created_at)} ·{' '}
+                        Submitted{' '}
+                        {formatDateTime(
+                          selectedAdvSub.submitted_at ?? selectedAdvSub.created_at,
+                        )}{' '}
+                        ·{' '}
                         <span className="font-mono font-semibold text-amber-300">
                           {formatCoins(
                             selectedAdvSub.task?.reward_coins ??
@@ -1966,7 +2004,9 @@ export function AdvertisersPage() {
                     <tbody className="divide-y divide-slate-800/60">
                       {detailData.ledger.map((entry) => (
                         <tr key={entry.id}>
-                          <td className="px-4 py-2.5 font-mono text-slate-200">{entry.type}</td>
+                          <td className="px-4 py-2.5 font-mono text-slate-200">
+                            {entry.entry_type ?? entry.type ?? '—'}
+                          </td>
                           <td className="max-w-xs truncate px-4 py-2.5 text-slate-300">
                             {entry.description || entry.reference_id || '—'}
                           </td>
@@ -2006,10 +2046,14 @@ export function AdvertisersPage() {
                       {detailData.invoices.map((inv) => (
                         <tr key={inv.id}>
                           <td className="px-4 py-2.5 font-mono text-slate-200">
-                            {inv.provider} · {inv.external_order_id || inv.id.slice(0, 10)}
+                            {inv.provider} ·{' '}
+                            {inv.external_order_id ||
+                              inv.external_payment_id ||
+                              inv.external_invoice_id ||
+                              inv.id.slice(0, 10)}
                           </td>
                           <td className="px-4 py-2.5 font-mono text-slate-300">
-                            {inv.asset || '—'}
+                            {inv.expected_asset ?? inv.asset ?? '—'}
                           </td>
                           <td className="px-4 py-2.5 text-right font-mono text-slate-300">
                             {formatUsd(inv.expected_amount_usd ?? 0)}
@@ -2055,10 +2099,10 @@ export function AdvertisersPage() {
                             {c.title || c.task?.title || c.id.slice(0, 12)}
                           </td>
                           <td className="px-4 py-2.5 text-right font-mono text-slate-200">
-                            {formatUsd(c.total_budget_usd ?? 0)}
+                            {formatUsd(c.gross_budget ?? c.total_budget_usd ?? 0)}
                           </td>
                           <td className="px-4 py-2.5 text-right font-mono text-emerald-400">
-                            {formatUsd(c.spent_usd ?? 0)}
+                            {formatUsd(c.spent_amount ?? c.spent_usd ?? 0)}
                           </td>
                           <td className="px-4 py-2.5">
                             <StatusBadge status={c.status} />
@@ -2086,15 +2130,28 @@ export function AdvertisersPage() {
                       key={n.id}
                       className="rounded-lg border border-slate-800 bg-[#060913] p-3 text-xs"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-slate-200">
-                          {n.title || n.type || 'Bot Notification'}
-                        </span>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-slate-200">
+                            {n.event_key || n.title || n.type || 'Bot Notification'}
+                          </span>
+                          <StatusBadge
+                            status={n.delivered === false ? 'failed' : 'success'}
+                            labelOverride={n.delivered === false ? 'Failed' : 'Delivered'}
+                          />
+                        </div>
                         <span className="font-mono text-[11px] text-slate-400">
                           {formatDateTime(n.created_at)}
                         </span>
                       </div>
-                      <p className="mt-1 text-slate-300">{n.message}</p>
+                      <p className="mt-1 text-slate-300">
+                        {n.message_preview ?? n.message ?? '—'}
+                      </p>
+                      {n.error_message ? (
+                        <p className="mt-1 font-mono text-[11px] text-red-400">
+                          Error: {n.error_message}
+                        </p>
+                      ) : null}
                     </div>
                   ))}
                 </div>
@@ -2184,7 +2241,11 @@ export function AdvertisersPage() {
             <div className="rounded-lg border border-blue-500/30 bg-blue-500/10 p-3 text-xs text-blue-200">
               Remaining reserved escrow (
               <span className="font-mono font-semibold">
-                {formatUsd(campModerationTarget.campaign.reserved_usd ?? 0)}
+                {formatUsd(
+                  campModerationTarget.campaign.reserved_remaining ??
+                    campModerationTarget.campaign.reserved_usd ??
+                    0,
+                )}
               </span>
               ) will be atomically refunded to the advertiser&apos;s available wallet and a Telegram
               Bot notification will be sent automatically.

@@ -20,7 +20,7 @@ import { Modal } from '../components/ui/Modal';
 import { TableSkeleton } from '../components/ui/Skeletons';
 import type { WithdrawalRecord } from '../types/admin';
 
-type StatusFilter = 'pending' | 'approved' | 'rejected' | 'all';
+type StatusFilter = 'pending' | 'processing' | 'completed' | 'rejected' | 'all';
 
 export function WithdrawalsPage() {
   const { admin, refreshAdminData } = useAuth();
@@ -79,8 +79,8 @@ export function WithdrawalsPage() {
       });
       pushToast({
         variant: 'success',
-        title: 'Withdrawal approved',
-        description: `Payout of ${formatUsd(approveTarget.amount)} marked approved and Telegram notification sent.`,
+        title: 'Withdrawal completed',
+        description: `Payout of ${formatUsd(approveTarget.amount)} marked completed and Telegram notification sent.`,
       });
       setApproveTarget(null);
       setTxHash('');
@@ -132,7 +132,8 @@ export function WithdrawalsPage() {
 
   const tabs: { value: StatusFilter; label: string }[] = [
     { value: 'pending', label: 'Pending' },
-    { value: 'approved', label: 'Approved' },
+    { value: 'processing', label: 'Processing' },
+    { value: 'completed', label: 'Completed / Approved' },
     { value: 'rejected', label: 'Rejected' },
     { value: 'all', label: 'All Requests' },
   ];

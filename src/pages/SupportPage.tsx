@@ -43,15 +43,22 @@ const STATUS_TABS: { value: StatusFilter; label: string }[] = [
   { value: 'closed', label: 'Closed' },
 ];
 
-const DEFAULT_CATEGORIES = [
-  'General',
-  'Withdrawals',
-  'Tasks',
-  'Offers',
-  'Account',
-  'Bug Report',
-  'Other',
+const DEFAULT_CATEGORIES: { value: string; label: string }[] = [
+  { value: 'general', label: 'General' },
+  { value: 'withdrawal', label: 'Withdrawals' },
+  { value: 'tasks', label: 'Tasks' },
+  { value: 'offers', label: 'Offers' },
+  { value: 'account', label: 'Account' },
+  { value: 'bug', label: 'Bug Report' },
 ];
+
+const CATEGORY_LABELS = new Map(DEFAULT_CATEGORIES.map((c) => [c.value, c.label]));
+
+function formatSupportCategoryLabel(category?: string | null): string {
+  const normalized = (category ?? '').trim().toLowerCase();
+  if (!normalized) return 'General';
+  return CATEGORY_LABELS.get(normalized) ?? category!.trim();
+}
 
 function getSenderMeta(msg: SupportMessage) {
   const username = msg.username || msg.user?.username || null;
@@ -193,11 +200,16 @@ export function SupportPage() {
   }, [canManageSettings, viewTab]);
 
   const categoryOptions = useMemo(() => {
-    const merged = new Set<string>(DEFAULT_CATEGORIES);
+    const map = new Map<string, string>(DEFAULT_CATEGORIES.map((c) => [c.value, c.label]));
     for (const msg of messages) {
-      if (msg.category?.trim()) merged.add(msg.category.trim());
+      const raw = msg.category?.trim();
+      if (!raw) continue;
+      const lower = raw.toLowerCase();
+      if (!map.has(lower)) {
+        map.set(lower, raw);
+      }
     }
-    return Array.from(merged);
+    return Array.from(map.entries()).map(([value, label]) => ({ value, label }));
   }, [messages]);
 
   if (!canAccess) {
@@ -837,8 +849,8 @@ export function SupportPage() {
               >
                 <option value="all">All Categories</option>
                 {categoryOptions.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
+                  <option key={cat.value} value={cat.value}>
+                    {cat.label}
                   </option>
                 ))}
               </select>
@@ -933,7 +945,7 @@ export function SupportPage() {
 
                             <div className="mt-1.5 flex flex-wrap items-center gap-2">
                               <span className="rounded border border-slate-700/80 bg-[#060913] px-2 py-0.5 text-[11px] font-medium text-slate-300">
-                                {msg.category || 'General'}
+                                {formatSupportCategoryLabel(msg.category)}
                               </span>
                               <p className="truncate text-sm font-medium text-slate-200">
                                 {msg.subject || 'Support Inquiry'}
@@ -1009,7 +1021,7 @@ export function SupportPage() {
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="rounded border border-slate-700/80 bg-[#060913] px-2 py-0.5 text-[11px] font-medium text-slate-300">
-                          {selectedMsg.category || 'General'}
+                          {formatSupportCategoryLabel(selectedMsg.category)}
                         </span>
                         <StatusBadge status={selectedMsg.status} />
                       </div>

@@ -23,6 +23,7 @@ import {
   formatNumber,
   normalizeGatewayHealth,
   usdToCoins,
+  type IntegrationHealthInput,
 } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
 import { AdvertiserDepositGatewaysCard } from '../components/advertisers/AdvertiserDepositGatewaysCard';
@@ -563,15 +564,15 @@ export function SettingsPage() {
                 id="set-af-maxwd"
                 type="number"
                 min="1"
-                max="100"
+                max="20"
                 value={Number(obj.max_daily_withdrawals ?? 3)}
-                onChange={(e) =>
-                  updateStructuredField(
-                    item.key,
-                    'max_daily_withdrawals',
-                    Number.parseInt(e.target.value, 10) || 1,
-                  )
-                }
+                onChange={(e) => {
+                  const parsed = Number.parseInt(e.target.value, 10);
+                  const clamped = Number.isFinite(parsed)
+                    ? Math.min(20, Math.max(1, parsed))
+                    : 1;
+                  updateStructuredField(item.key, 'max_daily_withdrawals', clamped);
+                }}
                 className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
               />
             </div>
@@ -618,8 +619,8 @@ export function SettingsPage() {
     }
 
     if (item.key === 'advertiser_config') {
-      const minTaskUsd = Number(obj.min_task_reward_usd ?? 0.001);
-      const maxTaskUsd = Number(obj.max_task_reward_usd ?? 10);
+      const minTaskUsd = Number(obj.min_task_reward_usd ?? 0.005);
+      const maxTaskUsd = Number(obj.max_task_reward_usd ?? 50);
       const slaHours = Number(obj.sla_auto_approve_hours ?? 72);
       return (
         <div className="space-y-3 rounded-lg border border-slate-800 bg-[#060913] p-4 text-xs">
@@ -634,7 +635,7 @@ export function SettingsPage() {
                 min="0"
                 max="50"
                 step="0.5"
-                value={Number(obj.platform_fee_percent ?? 10)}
+                value={Number(obj.platform_fee_percent ?? 5)}
                 onChange={(e) =>
                   updateStructuredField(
                     item.key,
@@ -655,7 +656,7 @@ export function SettingsPage() {
                 type="number"
                 min="0.5"
                 step="0.5"
-                value={Number(obj.min_deposit_usd ?? 1)}
+                value={Number(obj.min_deposit_usd ?? 5)}
                 onChange={(e) =>
                   updateStructuredField(
                     item.key,
@@ -748,7 +749,7 @@ export function SettingsPage() {
                 type="number"
                 min="1"
                 step="1"
-                value={Number(obj.min_task_slots ?? 10)}
+                value={Number(obj.min_task_slots ?? 5)}
                 onChange={(e) =>
                   updateStructuredField(
                     item.key,
@@ -789,7 +790,7 @@ export function SettingsPage() {
                 min="0"
                 max="20"
                 step="0.5"
-                value={Number(obj.underpayment_tolerance_percent ?? 2)}
+                value={Number(obj.underpayment_tolerance_percent ?? 1)}
                 onChange={(e) =>
                   updateStructuredField(
                     item.key,
@@ -1050,14 +1051,37 @@ export function SettingsPage() {
           <>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {integrationItems.map((item) => {
-                const rawEntry = systemHealth?.integrations?.[item.key];
+                const rawEntry = systemHealth?.integrations?.[item.key] as IntegrationHealthInput;
                 const isGateway = item.key === 'nowpayments' || item.key === 'faucetpay';
-                const gatewayHealth = normalizeGatewayHealth(
-                  typeof rawEntry === 'boolean' || (rawEntry && typeof rawEntry === 'object')
-                    ? rawEntry
-                    : false,
-                );
+                const gatewayHealth = normalizeGatewayHealth(rawEntry);
                 const configured = gatewayHealth.configured;
+                const missingHints = [...(gatewayHealth.missingHints ?? [])];
+
+                if (
+                  item.key === 'faucetpay' &&
+                  !configured &&
+                  rawEntry &&
+                  typeof rawEntry === 'object' &&
+                  ('merchantUsernameConfigured' in rawEntry ||
+                    'merchantApiKeyConfigured' in rawEntry)
+                ) {
+                  if (!rawEntry.merchantUsernameConfigured) {
+                    missingHints.push('Merchant Username');
+                  }
+                  if (!rawEntry.merchantApiKeyConfigured) {
+                    missingHints.push('Merchant API Key');
+                  }
+                  if (!rawEntry.ipnSecretConfigured) {
+                    missingHints.push('IPN Secret');
+                  }
+                }
+
+                const isPartial =
+                  Boolean(gatewayHealth.partial) ||
+                  (item.key === 'faucetpay' &&
+                    !configured &&
+                    missingHints.length > 0 &&
+                    missingHints.length < 3);
                 const showVisibility = isGateway && gatewayHealth.enabled !== undefined;
 
                 return (
@@ -1068,21 +1092,32 @@ export function SettingsPage() {
                     <div>
                       <p className="text-xs font-semibold text-slate-100">{item.label}</p>
                       <p className="mt-0.5 text-[11px] text-slate-400">{item.subtitle}</p>
+                      {missingHints.length > 0 ? (
+                        <p className="mt-1 text-[11px] text-amber-300/90">
+                          Missing: {missingHints.join(', ')}
+                        </p>
+                      ) : null}
                     </div>
                     <div className="flex shrink-0 flex-col items-end gap-1.5">
                       <span
                         className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
-                          configured
-                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                            : 'border-red-500/30 bg-red-500/10 text-red-300'
+                          isPartial
+                            ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                            : configured
+                              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                              : 'border-red-500/30 bg-red-500/10 text-red-300'
                         }`}
                       >
-                        {configured ? (
+                        {isPartial ? (
+                          <AlertTriangle className="h-3 w-3" />
+                        ) : configured ? (
                           <CheckCircle2 className="h-3 w-3" />
                         ) : (
                           <XCircle className="h-3 w-3" />
                         )}
-                        <span>{configured ? 'Configured' : 'Missing'}</span>
+                        <span>
+                          {isPartial ? 'Partial' : configured ? 'Configured' : 'Missing'}
+                        </span>
                       </span>
 
                       {showVisibility ? (

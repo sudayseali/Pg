@@ -30,8 +30,6 @@ const TRANSACTION_STATUSES = [
   { value: 'all', label: 'All Statuses' },
   { value: 'completed', label: 'Completed' },
   { value: 'pending', label: 'Pending' },
-  { value: 'approved', label: 'Approved' },
-  { value: 'rejected', label: 'Rejected' },
   { value: 'failed', label: 'Failed' },
   { value: 'reversed', label: 'Reversed' },
 ] as const;

@@ -747,7 +747,7 @@ export function UsersPage() {
                             )}
                           </td>
                           <td className="px-4 py-2.5 text-right font-mono text-slate-400">
-                            {formatDateTime(s.created_at)}
+                            {formatDateTime(s.submitted_at ?? s.created_at)}
                           </td>
                         </tr>
                       ))}
@@ -826,32 +826,38 @@ export function UsersPage() {
                           <th className="px-4 py-2.5">User</th>
                           <th className="px-4 py-2.5">Telegram ID</th>
                           <th className="px-4 py-2.5">Status</th>
-                          <th className="px-4 py-2.5 text-right">Total Earned</th>
-                          <th className="px-4 py-2.5 text-right">Joined</th>
+                          <th className="px-4 py-2.5 text-right">Commission Earned</th>
+                          <th className="px-4 py-2.5 text-right">Referred Date</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-800/60">
-                        {detailData.referrals.map((refUser) => (
-                          <tr key={refUser.id}>
-                            <td className="px-4 py-2.5 text-slate-200">
-                              {refUser.username
-                                ? `@${refUser.username}`
-                                : refUser.first_name || refUser.id.slice(0, 10)}
-                            </td>
-                            <td className="px-4 py-2.5 font-mono text-slate-300">
-                              {refUser.telegram_id ?? '—'}
-                            </td>
-                            <td className="px-4 py-2.5">
-                              <StatusBadge status={refUser.status} />
-                            </td>
-                            <td className="px-4 py-2.5 text-right font-mono text-slate-200">
-                              {formatUsd(refUser.total_earned ?? 0)}
-                            </td>
-                            <td className="px-4 py-2.5 text-right font-mono text-slate-400">
-                              {formatDateTime(refUser.created_at)}
-                            </td>
-                          </tr>
-                        ))}
+                        {detailData.referrals.map((refItem) => {
+                          const referred = refItem.referred;
+                          const label = referred?.username
+                            ? `@${referred.username}`
+                            : referred?.first_name ||
+                              (referred?.id ?? refItem.referred_user_id).slice(0, 10);
+                          return (
+                            <tr key={refItem.id}>
+                              <td className="px-4 py-2.5 text-slate-200">{label}</td>
+                              <td className="px-4 py-2.5 font-mono text-slate-300">
+                                {referred?.telegram_id ?? '—'}
+                              </td>
+                              <td className="px-4 py-2.5">
+                                <StatusBadge status={referred?.status ?? 'active'} />
+                              </td>
+                              <td className="px-4 py-2.5 text-right font-mono text-slate-200">
+                                <p>{formatUsd(refItem.total_commission_earned ?? 0)}</p>
+                                <p className="text-[11px] text-amber-300/90">
+                                  {formatCoins(usdToCoins(refItem.total_commission_earned ?? 0))}
+                                </p>
+                              </td>
+                              <td className="px-4 py-2.5 text-right font-mono text-slate-400">
+                                {formatDateTime(refItem.created_at)}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>

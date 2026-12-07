@@ -1,4 +1,11 @@
-import type { AdvertiserWallet, ApiEnvelope, PaymentGatewayHealthStatus } from '../types/admin';
+import type {
+  AdvertiserWallet,
+  AntiFraudHealthStatus,
+  ApiEnvelope,
+  PaymentGatewayHealthStatus,
+  SecurityAndCronHealthStatus,
+  TelegramBotHealthStatus,
+} from '../types/admin';
 
 export class StructuredApiError extends Error {
   code: string;
@@ -403,9 +410,18 @@ export function parseAllowedCountriesInput(raw: string): {
   return { valid: true, countries: normalized };
 }
 
+export type IntegrationHealthInput =
+  | boolean
+  | PaymentGatewayHealthStatus
+  | TelegramBotHealthStatus
+  | AntiFraudHealthStatus
+  | SecurityAndCronHealthStatus
+  | null
+  | undefined;
+
 export function normalizeGatewayHealth(
-  entry: boolean | PaymentGatewayHealthStatus | null | undefined,
-): { configured: boolean; enabled?: boolean } {
+  entry: IntegrationHealthInput,
+): { configured: boolean; partial?: boolean; enabled?: boolean; missingHints?: string[] } {
   if (typeof entry === 'boolean') {
     return { configured: entry };
   }
@@ -413,28 +429,98 @@ export function normalizeGatewayHealth(
     return { configured: false };
   }
 
-  const enabled = typeof entry.enabled === 'boolean' ? entry.enabled : undefined;
-  if (typeof entry.configured === 'boolean') {
-    return { configured: entry.configured, enabled };
+  // Telegram Bot health object
+  if ('botTokenConfigured' in entry || 'webhookSecretConfigured' in entry) {
+    const bot = entry as TelegramBotHealthStatus;
+    const hasToken = Boolean(bot.botTokenConfigured);
+    const hasSecret = Boolean(bot.webhookSecretConfigured);
+    const missingHints: string[] = [];
+    if (!hasToken) missingHints.push('Bot Token');
+    if (!hasSecret) missingHints.push('Webhook Secret');
+    const configured = hasToken && hasSecret;
+    const partial = (hasToken || hasSecret) && !configured;
+    return {
+      configured,
+      ...(partial ? { partial: true } : {}),
+      ...(missingHints.length > 0 ? { missingHints } : {}),
+    };
+  }
+
+  // Anti-Fraud health object
+  if (
+    'anyConfigured' in entry ||
+    'proxycheckConfigured' in entry ||
+    'ipapiConfigured' in entry
+  ) {
+    const af = entry as AntiFraudHealthStatus;
+    const hasProxy = Boolean(af.proxycheckConfigured);
+    const hasIpapi = Boolean(af.ipapiConfigured);
+    const configured = Boolean(af.anyConfigured ?? (hasProxy || hasIpapi));
+    const missingHints: string[] = [];
+    if (!configured) {
+      missingHints.push('ProxyCheck / IPAPI');
+    }
+    return {
+      configured,
+      ...(missingHints.length > 0 ? { missingHints } : {}),
+    };
+  }
+
+  // Security & Cron health object
+  if (
+    'syncCronSecretConfigured' in entry ||
+    'customJwtSecretConfigured' in entry ||
+    'adminAllowedOriginsConfigured' in entry
+  ) {
+    const sec = entry as SecurityAndCronHealthStatus;
+    const hasCron = Boolean(sec.syncCronSecretConfigured);
+    const hasJwt = Boolean(sec.customJwtSecretConfigured);
+    const hasOrigins = Boolean(sec.adminAllowedOriginsConfigured);
+    const missingHints: string[] = [];
+    if (!hasCron) missingHints.push('Cron Secret');
+    if (!hasJwt) missingHints.push('JWT Secret');
+    if (!hasOrigins) missingHints.push('Allowed Origins');
+    const configured = hasCron && hasJwt && hasOrigins;
+    const partial = (hasCron || hasJwt || hasOrigins) && !configured;
+    return {
+      configured,
+      ...(partial ? { partial: true } : {}),
+      ...(missingHints.length > 0 ? { missingHints } : {}),
+    };
+  }
+
+  const gw = entry as PaymentGatewayHealthStatus;
+  const enabled = typeof gw.enabled === 'boolean' ? gw.enabled : undefined;
+  if (typeof gw.configured === 'boolean') {
+    return { configured: gw.configured, enabled };
   }
 
   if (
-    entry.merchantUsernameConfigured !== undefined ||
-    entry.merchantApiKeyConfigured !== undefined
+    gw.merchantUsernameConfigured !== undefined ||
+    gw.merchantApiKeyConfigured !== undefined
   ) {
     return {
       configured: Boolean(
-        entry.merchantUsernameConfigured &&
-          entry.merchantApiKeyConfigured &&
-          entry.ipnSecretConfigured,
+        gw.merchantUsernameConfigured &&
+          gw.merchantApiKeyConfigured &&
+          gw.ipnSecretConfigured,
       ),
       enabled,
     };
   }
 
-  if (entry.apiKeyConfigured !== undefined || entry.ipnSecretConfigured !== undefined) {
+  if (gw.apiKeyConfigured !== undefined || gw.ipnSecretConfigured !== undefined) {
+    const coreConfigured = Boolean(gw.apiKeyConfigured && gw.ipnSecretConfigured);
+    if (gw.apiUrlConfigured === false && coreConfigured) {
+      return {
+        configured: true,
+        partial: true,
+        enabled,
+        missingHints: ['API URL'],
+      };
+    }
     return {
-      configured: Boolean(entry.apiKeyConfigured && entry.ipnSecretConfigured),
+      configured: coreConfigured,
       enabled,
     };
   }

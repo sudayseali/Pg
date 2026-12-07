@@ -199,7 +199,7 @@ export const adminApi = {
   }) => callAdminApi<PaginatedTransactionsResponse>('get_transactions', params),
 
   getWithdrawals: (params: {
-    status: 'pending' | 'approved' | 'rejected' | 'all';
+    status: 'pending' | 'processing' | 'completed' | 'rejected' | 'all';
     page: number;
     limit: number;
   }) => callAdminApi<PaginatedWithdrawalsResponse>('get_withdrawals', params),

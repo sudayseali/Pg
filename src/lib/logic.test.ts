@@ -505,3 +505,79 @@ test('normalizeGatewayHealth handles boolean and object gateway health payloads 
   );
   assert.deepEqual(normalizeGatewayHealth(undefined), { configured: false });
 });
+
+test('normalizeGatewayHealth handles nested Telegram bot, antiFraud, securityAndCron, and NOWPayments objects', () => {
+  assert.deepEqual(
+    normalizeGatewayHealth({ botTokenConfigured: true, webhookSecretConfigured: true }),
+    { configured: true },
+  );
+  assert.deepEqual(
+    normalizeGatewayHealth({ botTokenConfigured: true, webhookSecretConfigured: false }),
+    { configured: false, partial: true, missingHints: ['Webhook Secret'] },
+  );
+  assert.deepEqual(
+    normalizeGatewayHealth({ botTokenConfigured: false, webhookSecretConfigured: false }),
+    { configured: false, missingHints: ['Bot Token', 'Webhook Secret'] },
+  );
+
+  assert.deepEqual(
+    normalizeGatewayHealth({
+      proxycheckConfigured: true,
+      ipapiConfigured: false,
+      anyConfigured: true,
+    }),
+    { configured: true },
+  );
+  assert.deepEqual(
+    normalizeGatewayHealth({
+      proxycheckConfigured: false,
+      ipapiConfigured: false,
+      anyConfigured: false,
+    }),
+    { configured: false, missingHints: ['ProxyCheck / IPAPI'] },
+  );
+
+  assert.deepEqual(
+    normalizeGatewayHealth({
+      syncCronSecretConfigured: true,
+      customJwtSecretConfigured: true,
+      adminAllowedOriginsConfigured: true,
+    }),
+    { configured: true },
+  );
+  assert.deepEqual(
+    normalizeGatewayHealth({
+      syncCronSecretConfigured: true,
+      customJwtSecretConfigured: true,
+      adminAllowedOriginsConfigured: false,
+    }),
+    { configured: false, partial: true, missingHints: ['Allowed Origins'] },
+  );
+  assert.deepEqual(
+    normalizeGatewayHealth({
+      syncCronSecretConfigured: false,
+      customJwtSecretConfigured: false,
+      adminAllowedOriginsConfigured: false,
+    }),
+    {
+      configured: false,
+      missingHints: ['Cron Secret', 'JWT Secret', 'Allowed Origins'],
+    },
+  );
+
+  assert.deepEqual(
+    normalizeGatewayHealth({
+      apiKeyConfigured: true,
+      ipnSecretConfigured: true,
+      apiUrlConfigured: false,
+      enabled: true,
+    }),
+    {
+      configured: true,
+      partial: true,
+      enabled: true,
+      missingHints: ['API URL'],
+    },
+  );
+});
+

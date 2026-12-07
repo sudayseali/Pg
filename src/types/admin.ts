@@ -108,13 +108,28 @@ export interface PaginatedTransactionsResponse {
   limit: number;
 }
 
+export interface UserReferralRecord {
+  id: string;
+  referrer_id?: string;
+  referred_user_id: string;
+  total_commission_earned?: number | null;
+  created_at: string;
+  referred?: {
+    id: string;
+    telegram_id?: string | number | null;
+    username?: string | null;
+    first_name?: string | null;
+    status?: 'active' | 'suspended' | string;
+  } | null;
+}
+
 export interface UserDetailsResponse {
   user: AppUser;
   transactions: RecentTransaction[];
   withdrawals: WithdrawalRecord[];
   submissions: TaskSubmission[];
   offerCompletions: OfferConversion[];
-  referrals: AppUser[];
+  referrals: UserReferralRecord[];
   referralsCount: number;
 }
 
@@ -155,7 +170,7 @@ export interface WithdrawalRecord {
   method: string;
   destination_address?: string;
   wallet_address?: string;
-  status: 'pending' | 'approved' | 'rejected';
+  status: 'pending' | 'processing' | 'completed' | 'rejected';
   tx_hash?: string | null;
   admin_note?: string | null;
   rejection_reason?: string | null;
@@ -225,7 +240,8 @@ export interface TaskSubmission {
   duplicate_hash_count?: number;
   status: 'pending' | 'approved' | 'rejected';
   admin_comment?: string | null;
-  created_at: string;
+  submitted_at?: string;
+  created_at?: string;
   reviewed_at?: string | null;
   task?: {
     id: string;
@@ -295,13 +311,19 @@ export interface OfferProvidersResponse {
 export interface ProviderSyncLog {
   id: string;
   provider_key: string;
-  status: string;
+  sync_status?: string;
+  status?: string;
+  offers_received?: number;
   offers_fetched?: number;
+  offers_created?: number;
+  offers_updated?: number;
   offers_upserted?: number;
   offers_deactivated?: number;
   duration_ms?: number;
   error_message?: string | null;
-  created_at: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+  created_at?: string;
 }
 
 export interface AdminOffer {
@@ -610,7 +632,8 @@ export interface PaginatedAdvertisersResponse {
 export interface AdvertiserLedgerEntry {
   id: string;
   advertiser_id?: string;
-  type: string;
+  entry_type?: string;
+  type?: string;
   amount: number;
   balance_after?: number | null;
   description?: string | null;
@@ -618,20 +641,39 @@ export interface AdvertiserLedgerEntry {
   created_at: string;
 }
 
+export type DepositInvoiceStatus =
+  | 'created'
+  | 'waiting'
+  | 'confirming'
+  | 'confirmed'
+  | 'sending'
+  | 'partially_paid'
+  | 'overpaid'
+  | 'finished'
+  | 'expired'
+  | 'failed'
+  | 'refunded'
+  | 'chargeback';
+
 export interface DepositInvoice {
   id: string;
   advertiser_id?: string;
   provider: 'nowpayments' | 'faucetpay' | string;
   external_order_id?: string | null;
+  external_payment_id?: string | null;
   external_invoice_id?: string | null;
+  expected_asset?: string | null;
+  expected_network?: string | null;
   asset?: string | null;
   network?: string | null;
   expected_amount_usd?: number | null;
   received_amount_usd?: number | null;
+  credited_amount_usd?: number | null;
+  is_credited?: boolean;
   expected_amount_crypto?: number | null;
   received_amount_crypto?: number | null;
   tx_hash?: string | null;
-  status: string;
+  status: DepositInvoiceStatus | string;
   created_at: string;
   paid_at?: string | null;
   expires_at?: string | null;
@@ -651,13 +693,16 @@ export interface PaymentReconciliationLog {
   discrepancy_type: string;
   expected_usd?: number | null;
   received_usd?: number | null;
+  credited_usd?: number | null;
   expected_asset?: string | null;
   received_asset?: string | null;
   expected_network?: string | null;
   received_network?: string | null;
+  notes?: string | null;
   details?: string | null;
   resolved: boolean;
   policy_action?: string | null;
+  resolved_by?: string | null;
   resolved_at?: string | null;
   resolution_note?: string | null;
   created_at: string;
@@ -668,7 +713,17 @@ export interface AdvertiserCampaignRecord {
   advertiser_id: string;
   task_id?: string | null;
   title?: string | null;
+  category?: string | null;
   status: AdvertiserCampaignStatus;
+  gross_budget?: number;
+  reserved_remaining?: number;
+  spent_amount?: number;
+  refunded_amount?: number;
+  reward_per_worker?: number;
+  total_slots?: number;
+  platform_fee_rate?: number;
+  platform_fee_amount?: number;
+  worker_pool_amount?: number;
   total_budget_usd?: number;
   reserved_usd?: number;
   spent_usd?: number;
@@ -693,9 +748,12 @@ export interface AdvertiserCampaignRecord {
 export interface AdvertiserNotificationRecord {
   id: string;
   advertiser_id?: string;
+  event_key?: string | null;
   type?: string | null;
   title?: string | null;
-  message: string;
+  message_preview?: string | null;
+  message?: string | null;
+  error_message?: string | null;
   delivered?: boolean;
   created_at: string;
 }
@@ -735,7 +793,8 @@ export interface AdvertiserSubmissionRecord {
   hours_pending?: number;
   sla_remaining_hours?: number;
   sla_overdue?: boolean;
-  created_at: string;
+  submitted_at?: string;
+  created_at?: string;
   reviewed_at?: string | null;
   task?: (MicroTask & { advertiser?: { id?: string; username?: string | null; telegram_id?: string | number | null } | null }) | null;
   user?: {
@@ -833,6 +892,23 @@ export interface SendAdminBroadcastResponse {
 // System Health & Webhook Probe Types
 // ==========================================
 
+export interface TelegramBotHealthStatus {
+  botTokenConfigured: boolean;
+  webhookSecretConfigured: boolean;
+}
+
+export interface AntiFraudHealthStatus {
+  proxycheckConfigured: boolean;
+  ipapiConfigured: boolean;
+  anyConfigured: boolean;
+}
+
+export interface SecurityAndCronHealthStatus {
+  syncCronSecretConfigured: boolean;
+  customJwtSecretConfigured: boolean;
+  adminAllowedOriginsConfigured: boolean;
+}
+
 export interface PaymentGatewayHealthStatus {
   configured?: boolean;
   enabled?: boolean;
@@ -844,12 +920,12 @@ export interface PaymentGatewayHealthStatus {
 }
 
 export interface SystemHealthIntegrations {
-  telegramWorkerBot: boolean;
-  telegramAdvertiserBot: boolean;
+  telegramWorkerBot: boolean | TelegramBotHealthStatus;
+  telegramAdvertiserBot: boolean | TelegramBotHealthStatus;
   nowpayments: boolean | PaymentGatewayHealthStatus;
   faucetpay: boolean | PaymentGatewayHealthStatus;
-  antiFraud: boolean;
-  securityAndCron: boolean;
+  antiFraud: boolean | AntiFraudHealthStatus;
+  securityAndCron: boolean | SecurityAndCronHealthStatus;
 }
 
 export interface TelegramWebhookProbe {

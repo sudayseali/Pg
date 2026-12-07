@@ -1070,7 +1070,7 @@ export function TasksPage() {
                             ) : null}
                           </div>
                           <p className="mt-0.5 text-xs text-slate-400">
-                            {userLabel} · {formatDateTime(sub.created_at)}
+                            {userLabel} · {formatDateTime(sub.submitted_at ?? sub.created_at)}
                             {sub.proof_hash ? (
                               <span className="ml-2 font-mono text-[10px] text-slate-500">
                                 #{sub.proof_hash.slice(0, 12)}
@@ -1115,7 +1115,7 @@ export function TasksPage() {
                         ) : null}
                       </div>
                       <p className="mt-1 text-xs text-slate-400">
-                        Submitted {formatDateTime(selectedSub.created_at)} ·{' '}
+                        Submitted {formatDateTime(selectedSub.submitted_at ?? selectedSub.created_at)} ·{' '}
                         <span className="font-mono font-semibold text-emerald-400">
                           {formatCoins(
                             selectedSub.task_reward_coins ??
