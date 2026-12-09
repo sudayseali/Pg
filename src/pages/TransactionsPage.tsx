@@ -6,7 +6,12 @@ import { useToast } from '../context/ToastContext';
 import { adminApi } from '../lib/adminApi';
 import { hasPermission } from '../lib/rbac';
 import { getTransactionBadgeMeta } from '../lib/activityChart';
-import { escapeCsvCell, formatDateTime, formatNumber, formatUsd } from '../lib/formatters';
+import {
+  escapeCsvCell,
+  formatDateTime,
+  formatMicroUsd,
+  formatNumber,
+} from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { Pagination } from '../components/ui/Pagination';
@@ -23,6 +28,9 @@ const TRANSACTION_TYPES = [
   { value: 'withdrawal_request', label: 'Withdrawal Request' },
   { value: 'withdrawal_refund', label: 'Withdrawal Refund' },
   { value: 'referral_commission', label: 'Referral Commission' },
+  { value: 'advertiser_referral_commission', label: 'Advertiser Referral Commission' },
+  { value: 'advertiser_referral_reversal', label: 'Advertiser Referral Reversal' },
+  { value: 'fee_refund', label: 'Platform Fee Refund' },
   { value: 'manual_adjustment', label: 'Manual Adjustment' },
 ] as const;
 
@@ -312,7 +320,7 @@ export function TransactionsPage() {
                           ? 'border-violet-500/30 bg-violet-500/15 text-violet-300'
                           : 'border-slate-700 bg-slate-800/70 text-slate-300';
 
-                  const absUsd = formatUsd(Math.abs(tx.amount));
+                  const absUsd = formatMicroUsd(Math.abs(tx.amount), 8);
                   const signedAmount = typeMeta.isOutflow ? `-${absUsd}` : `+${absUsd}`;
                   const ref = tx.reference ?? tx.reference_id;
                   const username = tx.username ?? tx.user?.username;

@@ -4,6 +4,7 @@ type Tone = 'emerald' | 'amber' | 'red' | 'blue' | 'slate';
 
 const STATUS_MAP: Record<string, { label: string; tone: Tone; icon: typeof CheckCircle2 }> = {
   active: { label: 'Active', tone: 'emerald', icon: CheckCircle2 },
+  available: { label: 'Available', tone: 'emerald', icon: CheckCircle2 },
   approved: { label: 'Approved', tone: 'emerald', icon: CheckCircle2 },
   resolved: { label: 'Resolved', tone: 'emerald', icon: CheckCircle2 },
   success: { label: 'Success', tone: 'emerald', icon: CheckCircle2 },
@@ -14,6 +15,9 @@ const STATUS_MAP: Record<string, { label: string; tone: Tone; icon: typeof Check
   confirmed: { label: 'Confirmed', tone: 'emerald', icon: CheckCircle2 },
   finished: { label: 'Finished (Credited)', tone: 'emerald', icon: CheckCircle2 },
   refunded: { label: 'Refunded', tone: 'blue', icon: CheckCircle2 },
+  fee_refund: { label: 'Fee Refund', tone: 'blue', icon: CheckCircle2 },
+  upfront_fee: { label: 'Upfront 5% Fee', tone: 'blue', icon: CheckCircle2 },
+  legacy_per_completion: { label: 'Legacy Per-Completion', tone: 'slate', icon: Clock },
   processing: { label: 'Processing', tone: 'blue', icon: Clock },
   pending: { label: 'Pending', tone: 'amber', icon: Clock },
   created: { label: 'Created', tone: 'slate', icon: Clock },

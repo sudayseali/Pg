@@ -76,6 +76,11 @@ export interface UnitEconomics {
   advertiserEscrowAvailableUsd: number;
   advertiserEscrowReservedUsd: number;
   advertiserFeeRevenueUsd: number;
+  advertiserReferralPendingUsd?: number;
+  advertiserReferralAvailableUsd?: number;
+  advertiserReferralTotalUsd?: number;
+  advertiserNetFeeRevenueUsd?: number;
+  offerwallGrossRevenueUsd?: number;
   offerwallNetMarginUsd: number;
   platformNetRevenueUsd: number;
   stalePendingAdvertiserSubs?: number;
@@ -593,6 +598,13 @@ export interface AdvertiserAnalytics {
   totalReservedUsd: number;
   totalDepositedUsd: number;
   totalSpentUsd: number;
+  advertiserFeeRevenueUsd?: number;
+  advertiserFeeRefundedUsd?: number;
+  advertiserReferralPendingUsd?: number;
+  advertiserReferralAvailableUsd?: number;
+  advertiserReferralReversedUsd?: number;
+  advertiserReferralTotalUsd?: number;
+  advertiserNetFeeRevenueUsd?: number;
   stalePendingSubmissions?: number;
   slaHours?: number;
 }
@@ -614,6 +626,7 @@ export interface AdvertiserRecord {
   first_name?: string | null;
   last_name?: string | null;
   language_code?: string | null;
+  referred_by_user_id?: string | null;
   status: AdvertiserStatus;
   fraud_flags?: number | null;
   suspicion_note?: string | null;
@@ -708,12 +721,26 @@ export interface PaymentReconciliationLog {
   created_at: string;
 }
 
+export interface AdvertiserCampaignReferralCommission {
+  id: string;
+  referrer_user_id: string;
+  commission_rate: number;
+  commission_amount: number;
+  payvora_net_revenue: number;
+  reversed_amount: number;
+  status: 'pending' | 'available' | 'reversed' | string;
+  released_at?: string | null;
+  reversed_at?: string | null;
+  reversal_reason?: string | null;
+}
+
 export interface AdvertiserCampaignRecord {
   id: string;
   advertiser_id: string;
   task_id?: string | null;
   title?: string | null;
   category?: string | null;
+  billing_model?: 'upfront_fee' | 'legacy_per_completion' | string;
   status: AdvertiserCampaignStatus;
   gross_budget?: number;
   reserved_remaining?: number;
@@ -723,6 +750,10 @@ export interface AdvertiserCampaignRecord {
   total_slots?: number;
   platform_fee_rate?: number;
   platform_fee_amount?: number;
+  refunded_fee_amount?: number;
+  referral_commission_rate?: number;
+  referral_commission_amount?: number;
+  payvora_net_revenue?: number;
   worker_pool_amount?: number;
   total_budget_usd?: number;
   reserved_usd?: number;
@@ -740,9 +771,71 @@ export interface AdvertiserCampaignRecord {
     telegram_id?: string | number | null;
     username?: string | null;
     first_name?: string | null;
+    referred_by_user_id?: string | null;
     status?: AdvertiserStatus;
   } | null;
   task?: MicroTask | null;
+  referral_commission?: AdvertiserCampaignReferralCommission | null;
+}
+
+export interface AdvertiserReferralCommissionRecord {
+  id: string;
+  campaign_id?: string | null;
+  advertiser_id?: string | null;
+  referrer_user_id: string;
+  commission_rate: number;
+  commission_amount: number;
+  payvora_net_revenue: number;
+  reversed_amount: number;
+  status: 'pending' | 'available' | 'reversed' | string;
+  created_at: string;
+  released_at?: string | null;
+  reversed_at?: string | null;
+  reversal_reason?: string | null;
+  campaign?: {
+    id?: string;
+    title?: string | null;
+    status?: string;
+    billing_model?: string | null;
+    platform_fee_amount?: number | null;
+    refunded_fee_amount?: number | null;
+  } | null;
+  advertiser?: {
+    id?: string;
+    telegram_id?: string | number | null;
+    username?: string | null;
+    first_name?: string | null;
+  } | null;
+  referrer?: {
+    id?: string;
+    telegram_id?: string | number | null;
+    username?: string | null;
+    first_name?: string | null;
+  } | null;
+}
+
+export interface AdvertiserReferralAnalyticsSummary {
+  totalCommissionsUsd: number;
+  pendingCommissionsUsd: number;
+  availableCommissionsUsd: number;
+  reversedCommissionsUsd: number;
+  grossPlatformFeeUsd: number;
+  payvoraNetFeeRevenueUsd: number;
+  totalCount?: number;
+}
+
+export interface AdvertiserReferralAnalyticsResponse {
+  summary: AdvertiserReferralAnalyticsSummary;
+  commissions: AdvertiserReferralCommissionRecord[];
+}
+
+export interface RefundAdvertiserCampaignFeeResponse {
+  success: boolean;
+  campaign_id: string;
+  refunded_fee_usd: number;
+  reversed_referral_commission: number;
+  available_balance: number;
+  message?: string;
 }
 
 export interface AdvertiserNotificationRecord {
@@ -765,6 +858,7 @@ export interface AdvertiserDetailsResponse {
   invoices: DepositInvoice[];
   campaigns: AdvertiserCampaignRecord[];
   notifications: AdvertiserNotificationRecord[];
+  referralCommissions?: AdvertiserReferralCommissionRecord[];
 }
 
 export interface AdvertiserReviewLog {

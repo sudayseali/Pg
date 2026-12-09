@@ -9,10 +9,13 @@ import {
 } from './rbac';
 import {
   buildCsvContent,
+  calculateCampaignUnitEconomicsPreview,
   coinsToUsd,
   escapeCsvCell,
   formatAmountByUnit,
   formatCoins,
+  formatLedgerEntryLabel,
+  formatMicroUsd,
   formatUsd,
   formatUsdAsCoins,
   generateIdempotencyKey,
@@ -31,6 +34,7 @@ import {
   StructuredApiError,
   unwrapAdminApiResponse,
   usdToCoins,
+  validateAdvertiserBillingConfig,
   validateBalanceAdjustment,
   validateRejectReason,
   validateTelegramChatId,
@@ -428,6 +432,7 @@ test('RBAC: /advertisers route and tab visibility strictly enforce role permissi
     'deposits',
     'submissions',
     'webhooks',
+    'referrals',
   ]);
   assert.deepEqual(getVisibleAdvertiserTabs('admin'), [
     'advertisers',
@@ -435,9 +440,10 @@ test('RBAC: /advertisers route and tab visibility strictly enforce role permissi
     'deposits',
     'submissions',
     'webhooks',
+    'referrals',
   ]);
-  assert.deepEqual(getVisibleAdvertiserTabs('finance_admin'), ['deposits', 'webhooks']);
-  assert.deepEqual(getVisibleAdvertiserTabs('finance'), ['deposits', 'webhooks']);
+  assert.deepEqual(getVisibleAdvertiserTabs('finance_admin'), ['deposits', 'webhooks', 'referrals']);
+  assert.deepEqual(getVisibleAdvertiserTabs('finance'), ['deposits', 'webhooks', 'referrals']);
   assert.deepEqual(getVisibleAdvertiserTabs('moderator'), [
     'advertisers',
     'campaigns',
@@ -580,4 +586,90 @@ test('normalizeGatewayHealth handles nested Telegram bot, antiFraud, securityAnd
     },
   );
 });
+
+test('Micro-USD formatters preserve up to 8 decimal places without rounding to $0.00', () => {
+  assert.equal(formatUsd(0.025), '$0.025');
+  assert.equal(formatMicroUsd(0.0025), '$0.0025');
+  assert.equal(formatMicroUsd(0.0225), '$0.0225');
+  assert.equal(formatMicroUsd(0.00275), '$0.00275');
+  assert.equal(formatMicroUsd(0.00001234, 8), '$0.00001234');
+});
+
+test('Ledger entry labels and transaction badge classifier handle advertiser referral & fee refund types', () => {
+  assert.equal(formatLedgerEntryLabel('fee_charge'), 'Upfront Platform Fee');
+  assert.equal(formatLedgerEntryLabel('fee_refund'), 'Platform Fee Refund');
+  assert.equal(formatLedgerEntryLabel('campaign_reserve'), 'Campaign Escrow Reserve');
+
+  assert.deepEqual(getTransactionBadgeMeta('advertiser_referral_commission', 0.0025), {
+    label: 'Advertiser Referral',
+    tone: 'emerald',
+    isOutflow: false,
+  });
+  assert.deepEqual(getTransactionBadgeMeta('advertiser_referral_reversal', -0.0012), {
+    label: 'Referral Reversal',
+    tone: 'slate',
+    isOutflow: true,
+  });
+  assert.deepEqual(getTransactionBadgeMeta('fee_refund', 0.025), {
+    label: 'Fee Refund',
+    tone: 'blue',
+    isOutflow: false,
+  });
+});
+
+test('Advertiser billing config validator enforces min_task_slots >= 10 and min_task_reward_usd >= $0.05', () => {
+  const slotsFail = validateAdvertiserBillingConfig({
+    min_task_slots: 9,
+    max_task_slots: 10000,
+    min_task_reward_usd: 0.05,
+    max_task_reward_usd: 50,
+    platform_fee_percent: 5,
+    advertiser_referral_commission_percent: 10,
+    sla_auto_approve_hours: 72,
+  });
+  assert.equal(slotsFail.valid, false);
+  assert.equal(slotsFail.code, 'MIN_SLOTS_VIOLATION');
+
+  const rewardFail = validateAdvertiserBillingConfig({
+    min_task_slots: 10,
+    max_task_slots: 10000,
+    min_task_reward_usd: 0.04,
+    max_task_reward_usd: 50,
+    platform_fee_percent: 5,
+    advertiser_referral_commission_percent: 10,
+    sla_auto_approve_hours: 72,
+  });
+  assert.equal(rewardFail.valid, false);
+  assert.equal(rewardFail.code, 'MIN_REWARD_VIOLATION');
+
+  const valid = validateAdvertiserBillingConfig({
+    min_task_slots: 10,
+    max_task_slots: 10000,
+    min_task_reward_usd: 0.05,
+    max_task_reward_usd: 50,
+    platform_fee_percent: 5,
+    advertiser_referral_commission_percent: 10,
+    sla_auto_approve_hours: 72,
+  });
+  assert.deepEqual(valid, { valid: true });
+});
+
+test('Campaign unit economics preview matches Payvora upfront fee and 10% referral commission model', () => {
+  assert.deepEqual(
+    calculateCampaignUnitEconomicsPreview({
+      slots: 10,
+      rewardPerTaskUsd: 0.05,
+      platformFeePercent: 5,
+      referralCommissionPercent: 10,
+    }),
+    {
+      workerPoolUsd: 0.5,
+      platformFeeUsd: 0.025,
+      advertiserTotalUsd: 0.525,
+      referralCommissionUsd: 0.0025,
+      payvoraNetRevenueUsd: 0.0225,
+    },
+  );
+});
+
 

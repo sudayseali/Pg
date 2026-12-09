@@ -18,11 +18,15 @@ import { useToast } from '../context/ToastContext';
 import { adminApi } from '../lib/adminApi';
 import { hasPermission } from '../lib/rbac';
 import {
+  calculateCampaignUnitEconomicsPreview,
   formatCoins,
   formatDateTime,
+  formatMicroUsd,
   formatNumber,
   normalizeGatewayHealth,
+  StructuredApiError,
   usdToCoins,
+  validateAdvertiserBillingConfig,
   type IntegrationHealthInput,
 } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
@@ -64,6 +68,34 @@ function serializeSettingDraft(value: unknown): string {
     return value;
   }
   return JSON.stringify(value, null, 2);
+}
+
+const ADVERTISER_NUMERIC_FIELDS = [
+  'platform_fee_percent',
+  'advertiser_referral_commission_percent',
+  'min_deposit_usd',
+  'max_deposit_usd',
+  'min_task_reward_usd',
+  'max_task_reward_usd',
+  'min_task_slots',
+  'max_task_slots',
+  'underpayment_tolerance_percent',
+  'sla_auto_approve_hours',
+  'invoice_expiry_minutes',
+] as const;
+
+function normalizeAdvertiserConfigForSave(
+  rawObj: Record<string, unknown>,
+): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...rawObj };
+  for (const field of ADVERTISER_NUMERIC_FIELDS) {
+    const val = next[field];
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      next[field] = trimmed === '' ? Number.NaN : Number(trimmed);
+    }
+  }
+  return next;
 }
 
 function parseFlexibleSettingValue(raw: string, originalValue?: unknown): {
@@ -116,6 +148,7 @@ export function SettingsPage() {
   const [rawModeKeys, setRawModeKeys] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [savingKey, setSavingKey] = useState<string | null>(null);
+  const [advConfigError, setAdvConfigError] = useState<string | null>(null);
 
   // Integrations & Webhook Health Monitor
   const [systemHealth, setSystemHealth] = useState<SystemHealthResponse | null>(null);
@@ -133,6 +166,7 @@ export function SettingsPage() {
   const loadSettings = useCallback(async () => {
     if (!permitted) return;
     setLoading(true);
+    setAdvConfigError(null);
     try {
       const res = await adminApi.getSettings();
       const list = res.settings ?? [];
@@ -205,6 +239,9 @@ export function SettingsPage() {
   }
 
   function updateStructuredField(key: string, field: string, value: unknown) {
+    if (key === 'advertiser_config') {
+      setAdvConfigError(null);
+    }
     setStructuredDrafts((prev) => {
       const nextObj = { ...(prev[key] ?? {}), [field]: value };
       setRawDrafts((rawPrev) => ({
@@ -257,6 +294,33 @@ export function SettingsPage() {
       valueToSave = parsed.value;
     }
 
+    if (item.key === 'advertiser_config') {
+      if (!valueToSave || typeof valueToSave !== 'object' || Array.isArray(valueToSave)) {
+        const msg = 'advertiser_config must be a valid JSON object.';
+        setAdvConfigError(msg);
+        pushToast({
+          variant: 'error',
+          title: 'Invalid Advertiser Config',
+          description: msg,
+        });
+        return;
+      }
+      const normalizedConfig = normalizeAdvertiserConfigForSave(asPlainObject(valueToSave));
+      const validation = validateAdvertiserBillingConfig(normalizedConfig);
+      if (!validation.valid) {
+        const msg = validation.error ?? 'Invalid advertiser billing configuration.';
+        setAdvConfigError(msg);
+        pushToast({
+          variant: 'error',
+          title: validation.code ?? 'Invalid Advertiser Config',
+          description: msg,
+        });
+        return;
+      }
+      valueToSave = normalizedConfig;
+      setAdvConfigError(null);
+    }
+
     const nextDesc = (descriptions[item.key] ?? '').trim();
 
     setSavingKey(item.key);
@@ -273,9 +337,19 @@ export function SettingsPage() {
       });
       await loadSettings();
     } catch (err) {
+      if (item.key === 'advertiser_config') {
+        if (err instanceof StructuredApiError) {
+          setAdvConfigError(err.code ? `${err.code}: ${err.message}` : err.message);
+        } else if (err instanceof Error) {
+          setAdvConfigError(err.message);
+        }
+      }
       pushToast({
         variant: 'error',
-        title: 'Failed to update setting',
+        title:
+          err instanceof StructuredApiError && err.code
+            ? `Failed to update setting (${err.code})`
+            : 'Failed to update setting',
         description: err instanceof Error ? err.message : undefined,
       });
     } finally {
@@ -300,11 +374,26 @@ export function SettingsPage() {
       return;
     }
 
+    let valueToCreate = parsed.value;
+    if (trimmedKey === 'advertiser_config') {
+      if (!valueToCreate || typeof valueToCreate !== 'object' || Array.isArray(valueToCreate)) {
+        setCreateError('advertiser_config must be a JSON object.');
+        return;
+      }
+      const normalized = normalizeAdvertiserConfigForSave(asPlainObject(valueToCreate));
+      const validation = validateAdvertiserBillingConfig(normalized);
+      if (!validation.valid) {
+        setCreateError(validation.error ?? 'Invalid advertiser billing configuration.');
+        return;
+      }
+      valueToCreate = normalized;
+    }
+
     setCreating(true);
     try {
       await adminApi.updateSetting({
         key: trimmedKey,
-        value: parsed.value,
+        value: valueToCreate,
         description: newDescription.trim() || undefined,
       });
       pushToast({
@@ -415,7 +504,7 @@ export function SettingsPage() {
       return (
         <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-800 bg-[#060913] p-4 text-xs sm:grid-cols-2">
           <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-800 bg-[#0B1120] px-3 py-2">
-            <span className="font-medium text-slate-200">Referral Program Active</span>
+            <span className="font-medium text-slate-200">Worker Referral Program Active</span>
             <input
               type="checkbox"
               checked={Boolean(obj.active)}
@@ -428,7 +517,7 @@ export function SettingsPage() {
               htmlFor="set-ref-comm"
               className="mb-1 block font-medium text-slate-300"
             >
-              Commission Percent (%)
+              Worker Referral Commission (%)
             </label>
             <input
               id="set-ref-comm"
@@ -447,7 +536,7 @@ export function SettingsPage() {
               className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
             />
             <p className="mt-1 text-[11px] text-slate-400">
-              1,000 Coins = $1.00 USD · Eq: {formatCoins(usdToCoins(Number(obj.reward_usd ?? 0)))}
+              Worker / Offerwall earnings bonus · Eq: {formatCoins(usdToCoins(Number(obj.reward_usd ?? 0)))}
             </p>
           </div>
         </div>
@@ -619,12 +708,59 @@ export function SettingsPage() {
     }
 
     if (item.key === 'advertiser_config') {
-      const minTaskUsd = Number(obj.min_task_reward_usd ?? 0.005);
-      const maxTaskUsd = Number(obj.max_task_reward_usd ?? 50);
-      const slaHours = Number(obj.sla_auto_approve_hours ?? 72);
+      const readInputStr = (field: string, fallback: number | string) => {
+        const val = obj[field];
+        if (val === undefined || val === null) return String(fallback);
+        return String(val);
+      };
+      const handleNumericInput = (field: string, raw: string) => {
+        if (raw === '') {
+          updateStructuredField(item.key, field, '');
+          return;
+        }
+        const parsed = Number(raw);
+        if (
+          Number.isFinite(parsed) &&
+          !raw.endsWith('.') &&
+          !/\.\d*0$/.test(raw)
+        ) {
+          updateStructuredField(item.key, field, parsed);
+        } else {
+          updateStructuredField(item.key, field, raw);
+        }
+      };
+
+      const normalizedObj = normalizeAdvertiserConfigForSave(obj);
+      const liveValidation = validateAdvertiserBillingConfig(normalizedObj);
+      const minSlotsNum = Number(normalizedObj.min_task_slots ?? 10);
+      const minTaskUsdNum = Number(normalizedObj.min_task_reward_usd ?? 0.05);
+      const maxTaskUsdNum = Number(normalizedObj.max_task_reward_usd ?? 50);
+      const feePctNum = Number(normalizedObj.platform_fee_percent ?? 5);
+      const refPctNum = Number(normalizedObj.advertiser_referral_commission_percent ?? 10);
+
+      const previewSlots = Number.isFinite(minSlotsNum) && minSlotsNum > 0 ? minSlotsNum : 10;
+      const previewReward =
+        Number.isFinite(minTaskUsdNum) && minTaskUsdNum > 0 ? minTaskUsdNum : 0.05;
+      const previewEconomics = calculateCampaignUnitEconomicsPreview({
+        slots: previewSlots,
+        rewardPerTaskUsd: previewReward,
+        platformFeePercent: Number.isFinite(feePctNum) ? feePctNum : 5,
+        referralCommissionPercent: Number.isFinite(refPctNum) ? refPctNum : 10,
+      });
+
+      const activeErrorMessage =
+        advConfigError ?? (!liveValidation.valid ? liveValidation.error ?? null : null);
+
       return (
         <div className="space-y-3 rounded-lg border border-slate-800 bg-[#060913] p-4 text-xs">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {activeErrorMessage ? (
+            <div className="flex items-start gap-2 rounded-lg border border-red-500/40 bg-red-950/40 px-3 py-2 text-xs text-red-200">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+              <span>{activeErrorMessage}</span>
+            </div>
+          ) : null}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <label htmlFor="set-adv-fee" className="mb-1 block font-medium text-slate-300">
                 Platform Fee (%)
@@ -634,18 +770,30 @@ export function SettingsPage() {
                 type="number"
                 min="0"
                 max="50"
+                step="0.1"
+                value={readInputStr('platform_fee_percent', 5)}
+                onChange={(e) => handleNumericInput('platform_fee_percent', e.target.value)}
+                className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+              />
+              <p className="mt-1 text-[11px] text-slate-400">Upfront fee: 0% – 50%</p>
+            </div>
+            <div>
+              <label htmlFor="set-adv-refpct" className="mb-1 block font-medium text-slate-300">
+                Advertiser Referral (%)
+              </label>
+              <input
+                id="set-adv-refpct"
+                type="number"
+                min="0"
+                max="50"
                 step="0.5"
-                value={Number(obj.platform_fee_percent ?? 5)}
+                value={readInputStr('advertiser_referral_commission_percent', 10)}
                 onChange={(e) =>
-                  updateStructuredField(
-                    item.key,
-                    'platform_fee_percent',
-                    Math.min(50, Math.max(0, Number.parseFloat(e.target.value) || 0)),
-                  )
+                  handleNumericInput('advertiser_referral_commission_percent', e.target.value)
                 }
                 className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
               />
-              <p className="mt-1 text-[11px] text-slate-400">Allowed: 0% – 50%</p>
+              <p className="mt-1 text-[11px] text-slate-400">Share of fee (0% – 50%)</p>
             </div>
             <div>
               <label htmlFor="set-adv-mindep" className="mb-1 block font-medium text-slate-300">
@@ -656,14 +804,8 @@ export function SettingsPage() {
                 type="number"
                 min="0.5"
                 step="0.5"
-                value={Number(obj.min_deposit_usd ?? 5)}
-                onChange={(e) =>
-                  updateStructuredField(
-                    item.key,
-                    'min_deposit_usd',
-                    Number.parseFloat(e.target.value) || 0.5,
-                  )
-                }
+                value={readInputStr('min_deposit_usd', 5)}
+                onChange={(e) => handleNumericInput('min_deposit_usd', e.target.value)}
                 className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
               />
               <p className="mt-1 text-[11px] text-slate-400">Minimum $0.50</p>
@@ -677,14 +819,8 @@ export function SettingsPage() {
                 type="number"
                 min="1"
                 step="1"
-                value={Number(obj.max_deposit_usd ?? 5000)}
-                onChange={(e) =>
-                  updateStructuredField(
-                    item.key,
-                    'max_deposit_usd',
-                    Number.parseFloat(e.target.value) || 1,
-                  )
-                }
+                value={readInputStr('max_deposit_usd', 5000)}
+                onChange={(e) => handleNumericInput('max_deposit_usd', e.target.value)}
                 className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
               />
             </div>
@@ -698,20 +834,16 @@ export function SettingsPage() {
               <input
                 id="set-adv-minreward"
                 type="number"
-                min="0.001"
-                step="0.001"
-                value={minTaskUsd}
-                onChange={(e) =>
-                  updateStructuredField(
-                    item.key,
-                    'min_task_reward_usd',
-                    Number.parseFloat(e.target.value) || 0.001,
-                  )
-                }
+                min="0.05"
+                max="500"
+                step="0.01"
+                value={readInputStr('min_task_reward_usd', 0.05)}
+                onChange={(e) => handleNumericInput('min_task_reward_usd', e.target.value)}
                 className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
               />
               <p className="mt-1 text-[11px] text-amber-300/90">
-                Eq: {formatCoins(usdToCoins(minTaskUsd))}
+                Min $0.05 USD (MIN_REWARD_VIOLATION) · Eq:{' '}
+                {formatCoins(usdToCoins(Number.isFinite(minTaskUsdNum) ? minTaskUsdNum : 0))}
               </p>
             </div>
             <div>
@@ -721,20 +853,15 @@ export function SettingsPage() {
               <input
                 id="set-adv-maxreward"
                 type="number"
-                min="0.001"
-                step="0.001"
-                value={maxTaskUsd}
-                onChange={(e) =>
-                  updateStructuredField(
-                    item.key,
-                    'max_task_reward_usd',
-                    Number.parseFloat(e.target.value) || 0.001,
-                  )
-                }
+                min={Number.isFinite(minTaskUsdNum) ? minTaskUsdNum : 0.05}
+                max="500"
+                step="0.01"
+                value={readInputStr('max_task_reward_usd', 50)}
+                onChange={(e) => handleNumericInput('max_task_reward_usd', e.target.value)}
                 className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
               />
               <p className="mt-1 text-[11px] text-amber-300/90">
-                Eq: {formatCoins(usdToCoins(maxTaskUsd))}
+                Eq: {formatCoins(usdToCoins(Number.isFinite(maxTaskUsdNum) ? maxTaskUsdNum : 0))}
               </p>
             </div>
           </div>
@@ -747,18 +874,16 @@ export function SettingsPage() {
               <input
                 id="set-adv-minslots"
                 type="number"
-                min="1"
+                min="10"
+                max="100000"
                 step="1"
-                value={Number(obj.min_task_slots ?? 5)}
-                onChange={(e) =>
-                  updateStructuredField(
-                    item.key,
-                    'min_task_slots',
-                    Number.parseInt(e.target.value, 10) || 1,
-                  )
-                }
+                value={readInputStr('min_task_slots', 10)}
+                onChange={(e) => handleNumericInput('min_task_slots', e.target.value)}
                 className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
               />
+              <p className="mt-1 text-[11px] text-slate-400">
+                Min 10 tasks (MIN_SLOTS_VIOLATION)
+              </p>
             </div>
             <div>
               <label htmlFor="set-adv-maxslots" className="mb-1 block font-medium text-slate-300">
@@ -767,16 +892,11 @@ export function SettingsPage() {
               <input
                 id="set-adv-maxslots"
                 type="number"
-                min="1"
+                min={Number.isFinite(minSlotsNum) && minSlotsNum >= 10 ? minSlotsNum : 10}
+                max="100000"
                 step="1"
-                value={Number(obj.max_task_slots ?? 10000)}
-                onChange={(e) =>
-                  updateStructuredField(
-                    item.key,
-                    'max_task_slots',
-                    Number.parseInt(e.target.value, 10) || 1,
-                  )
-                }
+                value={readInputStr('max_task_slots', 10000)}
+                onChange={(e) => handleNumericInput('max_task_slots', e.target.value)}
                 className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
               />
             </div>
@@ -790,13 +910,9 @@ export function SettingsPage() {
                 min="0"
                 max="20"
                 step="0.5"
-                value={Number(obj.underpayment_tolerance_percent ?? 1)}
+                value={readInputStr('underpayment_tolerance_percent', 1)}
                 onChange={(e) =>
-                  updateStructuredField(
-                    item.key,
-                    'underpayment_tolerance_percent',
-                    Number.parseFloat(e.target.value) || 0,
-                  )
+                  handleNumericInput('underpayment_tolerance_percent', e.target.value)
                 }
                 className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
               />
@@ -814,14 +930,8 @@ export function SettingsPage() {
                 min="24"
                 max="336"
                 step="1"
-                value={slaHours}
-                onChange={(e) => {
-                  const parsed = Number.parseInt(e.target.value, 10);
-                  const clamped = Number.isFinite(parsed)
-                    ? Math.min(336, Math.max(24, parsed))
-                    : 72;
-                  updateStructuredField(item.key, 'sla_auto_approve_hours', clamped);
-                }}
+                value={readInputStr('sla_auto_approve_hours', 72)}
+                onChange={(e) => handleNumericInput('sla_auto_approve_hours', e.target.value)}
                 className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
               />
               <p className="mt-1 text-[11px] text-slate-400">Allowed: 24–336 hrs (default 72)</p>
@@ -835,14 +945,8 @@ export function SettingsPage() {
                 type="number"
                 min="5"
                 step="5"
-                value={Number(obj.invoice_expiry_minutes ?? 60)}
-                onChange={(e) =>
-                  updateStructuredField(
-                    item.key,
-                    'invoice_expiry_minutes',
-                    Number.parseInt(e.target.value, 10) || 5,
-                  )
-                }
+                value={readInputStr('invoice_expiry_minutes', 60)}
+                onChange={(e) => handleNumericInput('invoice_expiry_minutes', e.target.value)}
                 className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
               />
             </div>
@@ -872,6 +976,54 @@ export function SettingsPage() {
                 className="h-4 w-4 accent-blue-600"
               />
             </label>
+          </div>
+
+          <div className="rounded-lg border border-blue-500/25 bg-[#0B1120] p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-sky-300">
+                Unit Economics Formula Preview
+              </span>
+              <span className="font-mono text-[11px] text-slate-400">
+                Sample Minimum Campaign: {formatNumber(previewSlots)} tasks &times;{' '}
+                {formatMicroUsd(previewReward, 4)}
+              </span>
+            </div>
+            <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+              <div>
+                <p className="text-[10px] text-slate-400">Worker Pool</p>
+                <p className="mt-0.5 font-mono text-xs font-semibold text-slate-100">
+                  {formatMicroUsd(previewEconomics.workerPoolUsd, 6)}
+                </p>
+              </div>
+              <div>
+                <p className="text-[10px] text-slate-400">
+                  Platform Fee ({Number.isFinite(feePctNum) ? feePctNum : 5}%)
+                </p>
+                <p className="mt-0.5 font-mono text-xs font-semibold text-amber-300">
+                  {formatMicroUsd(previewEconomics.platformFeeUsd, 6)}
+                </p>
+              </div>
+              <div>
+                <p className="text-[10px] text-slate-400">Advertiser Charged</p>
+                <p className="mt-0.5 font-mono text-xs font-semibold text-sky-300">
+                  {formatMicroUsd(previewEconomics.advertiserTotalUsd, 6)}
+                </p>
+              </div>
+              <div>
+                <p className="text-[10px] text-slate-400">
+                  Referrer ({Number.isFinite(refPctNum) ? refPctNum : 10}% of Fee)
+                </p>
+                <p className="mt-0.5 font-mono text-xs font-semibold text-emerald-300">
+                  {formatMicroUsd(previewEconomics.referralCommissionUsd, 6)}
+                </p>
+              </div>
+              <div>
+                <p className="text-[10px] text-slate-400">Payvora Net Revenue</p>
+                <p className="mt-0.5 font-mono text-xs font-semibold text-emerald-400">
+                  {formatMicroUsd(previewEconomics.payvoraNetRevenueUsd, 6)}
+                </p>
+              </div>
+            </div>
           </div>
         </div>
       );
@@ -1232,26 +1384,38 @@ export function SettingsPage() {
                   <div className="lg:col-span-6">
                     {!isRawMode ? (
                       renderStructuredEditor(item)
-                    ) : isMultiline ? (
-                      <textarea
-                        rows={5}
-                        aria-label={`Value for ${item.key}`}
-                        value={rawDrafts[item.key] ?? ''}
-                        onChange={(e) =>
-                          setRawDrafts((prev) => ({ ...prev, [item.key]: e.target.value }))
-                        }
-                        className="w-full rounded-lg border border-slate-800 bg-[#060913] p-3 font-mono text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
-                      />
                     ) : (
-                      <input
-                        type="text"
-                        aria-label={`Value for ${item.key}`}
-                        value={rawDrafts[item.key] ?? ''}
-                        onChange={(e) =>
-                          setRawDrafts((prev) => ({ ...prev, [item.key]: e.target.value }))
-                        }
-                        className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
-                      />
+                      <div className="space-y-2">
+                        {item.key === 'advertiser_config' && advConfigError ? (
+                          <div className="flex items-start gap-2 rounded-lg border border-red-500/40 bg-red-950/40 px-3 py-2 text-xs text-red-200">
+                            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+                            <span>{advConfigError}</span>
+                          </div>
+                        ) : null}
+                        {isMultiline ? (
+                          <textarea
+                            rows={5}
+                            aria-label={`Value for ${item.key}`}
+                            value={rawDrafts[item.key] ?? ''}
+                            onChange={(e) => {
+                              if (item.key === 'advertiser_config') setAdvConfigError(null);
+                              setRawDrafts((prev) => ({ ...prev, [item.key]: e.target.value }));
+                            }}
+                            className="w-full rounded-lg border border-slate-800 bg-[#060913] p-3 font-mono text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
+                          />
+                        ) : (
+                          <input
+                            type="text"
+                            aria-label={`Value for ${item.key}`}
+                            value={rawDrafts[item.key] ?? ''}
+                            onChange={(e) => {
+                              if (item.key === 'advertiser_config') setAdvConfigError(null);
+                              setRawDrafts((prev) => ({ ...prev, [item.key]: e.target.value }));
+                            }}
+                            className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
+                          />
+                        )}
+                      </div>
                     )}
                   </div>
 

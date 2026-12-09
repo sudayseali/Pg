@@ -62,6 +62,18 @@ export function isOutflowTransaction(tx: Pick<RecentTransaction, 'type' | 'amoun
 
 export function getTransactionBadgeMeta(type: string, amount = 0): TransactionTypeMeta {
   const lower = (type ?? '').toLowerCase();
+  if (lower === 'advertiser_referral_commission') {
+    return { label: 'Advertiser Referral', tone: 'emerald', isOutflow: amount < 0 };
+  }
+  if (lower === 'advertiser_referral_reversal') {
+    return { label: 'Referral Reversal', tone: 'slate', isOutflow: true };
+  }
+  if (lower === 'referral_commission') {
+    return { label: 'Referral Commission', tone: 'emerald', isOutflow: amount < 0 };
+  }
+  if (lower === 'fee_refund') {
+    return { label: 'Fee Refund', tone: 'blue', isOutflow: amount < 0 };
+  }
   if (lower.includes('withdraw') || lower.includes('payout')) {
     return { label: 'Withdrawal', tone: 'blue', isOutflow: true };
   }

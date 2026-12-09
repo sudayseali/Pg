@@ -8,6 +8,7 @@ import type {
   AdvertiserDepositSettingsResponse,
   AdvertiserDetailsResponse,
   AdvertiserRecord,
+  AdvertiserReferralAnalyticsResponse,
   AdvertiserReviewLog,
   AdvertiserStatus,
   AdvertiserSubmissionRecord,
@@ -38,6 +39,7 @@ import type {
   PaymentReconciliationLog,
   PaymentWebhookLog,
   ProviderSyncLog,
+  RefundAdvertiserCampaignFeeResponse,
   RevokeUserSessionsResponse,
   SendAdminBroadcastResponse,
   SupportMessage,
@@ -476,6 +478,24 @@ export const adminApi = {
   }) =>
     callAdminApi<UpdateAdvertiserDepositSettingsResponse>(
       'update_advertiser_deposit_settings',
+      params,
+    ),
+
+  getAdvertiserReferralAnalytics: (params?: {
+    status?: 'all' | 'pending' | 'available' | 'reversed';
+  }) =>
+    callAdminApi<AdvertiserReferralAnalyticsResponse>(
+      'get_advertiser_referral_analytics',
+      params ?? {},
+    ),
+
+  refundAdvertiserCampaignFee: (params: {
+    campaignId: string;
+    refundFeeUsd?: number;
+    reason: string;
+  }) =>
+    callAdminApi<RefundAdvertiserCampaignFeeResponse>(
+      'refund_advertiser_campaign_fee',
       params,
     ),
 

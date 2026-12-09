@@ -35,6 +35,8 @@ import {
   buildCsvContent,
   formatCoins,
   formatDateTime,
+  formatLedgerEntryLabel,
+  formatMicroUsd,
   formatNumber,
   formatUsd,
   getAdvertiserWalletMetrics,
@@ -57,6 +59,8 @@ import type {
   AdvertiserCampaignStatus,
   AdvertiserDetailsResponse,
   AdvertiserRecord,
+  AdvertiserReferralAnalyticsSummary,
+  AdvertiserReferralCommissionRecord,
   AdvertiserReviewLog,
   AdvertiserStatus,
   AdvertiserSubmissionRecord,
@@ -65,7 +69,13 @@ import type {
   PaymentWebhookLog,
 } from '../types/admin';
 
-type AdvertiserDetailTab = 'overview' | 'ledger' | 'invoices' | 'campaigns' | 'notifications';
+type AdvertiserDetailTab =
+  | 'overview'
+  | 'ledger'
+  | 'invoices'
+  | 'campaigns'
+  | 'referrals'
+  | 'notifications';
 
 const TAB_LABELS: Record<AdvertiserTabId, string> = {
   advertisers: 'Advertisers',
@@ -73,6 +83,7 @@ const TAB_LABELS: Record<AdvertiserTabId, string> = {
   deposits: 'Deposits & Reconciliations',
   submissions: 'Submission Oversight',
   webhooks: 'Payment Webhooks',
+  referrals: 'Referral Analytics',
 };
 
 export function AdvertisersPage() {
@@ -89,6 +100,7 @@ export function AdvertisersPage() {
   const canDepTab = visibleTabs.includes('deposits');
   const canSubTab = visibleTabs.includes('submissions');
   const canWebhookTab = visibleTabs.includes('webhooks');
+  const canRefTab = visibleTabs.includes('referrals');
   const defaultTab: AdvertiserTabId = visibleTabs[0] ?? 'advertisers';
 
   const [activeTab, setActiveTab] = useState<AdvertiserTabId>(defaultTab);
@@ -139,6 +151,13 @@ export function AdvertisersPage() {
   const [campReason, setCampReason] = useState('');
   const [updatingCampaign, setUpdatingCampaign] = useState(false);
 
+  // Campaign fee refund modal
+  const [feeRefundTarget, setFeeRefundTarget] = useState<AdvertiserCampaignRecord | null>(null);
+  const [feeRefundAmountUsd, setFeeRefundAmountUsd] = useState('');
+  const [feeRefundReason, setFeeRefundReason] = useState('');
+  const [feeRefundError, setFeeRefundError] = useState<string | null>(null);
+  const [refundingFee, setRefundingFee] = useState(false);
+
   const canRunSlaCheck = hasPermission(admin?.role, 'manage_tasks');
 
   // 3. Deposits & Reconciliations
@@ -172,6 +191,14 @@ export function AdvertisersPage() {
   // 5. Payment Webhooks
   const [webhookLogs, setWebhookLogs] = useState<PaymentWebhookLog[]>([]);
   const [webhookLoading, setWebhookLoading] = useState(false);
+
+  // 6. Referral Analytics
+  const [refStatusFilter, setRefStatusFilter] = useState<'all' | 'pending' | 'available' | 'reversed'>(
+    'all',
+  );
+  const [refSummary, setRefSummary] = useState<AdvertiserReferralAnalyticsSummary | null>(null);
+  const [refCommissions, setRefCommissions] = useState<AdvertiserReferralCommissionRecord[]>([]);
+  const [refLoading, setRefLoading] = useState(false);
 
   const loadAnalytics = useCallback(async () => {
     if (!canViewDashboard) return;
@@ -296,6 +323,24 @@ export function AdvertisersPage() {
     }
   }, [canWebhookTab, pushToast]);
 
+  const loadReferralAnalytics = useCallback(async () => {
+    if (!canRefTab) return;
+    setRefLoading(true);
+    try {
+      const res = await adminApi.getAdvertiserReferralAnalytics({ status: refStatusFilter });
+      setRefSummary(res.summary ?? null);
+      setRefCommissions(res.commissions ?? []);
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Failed to load referral analytics',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setRefLoading(false);
+    }
+  }, [canRefTab, refStatusFilter, pushToast]);
+
   useEffect(() => {
     if (canAccessPage) {
       void loadAnalytics();
@@ -309,6 +354,7 @@ export function AdvertisersPage() {
     else if (activeTab === 'deposits') void loadDeposits();
     else if (activeTab === 'submissions') void loadSubmissionOversight();
     else if (activeTab === 'webhooks') void loadWebhookLogs();
+    else if (activeTab === 'referrals') void loadReferralAnalytics();
   }, [
     canAccessPage,
     activeTab,
@@ -317,6 +363,7 @@ export function AdvertisersPage() {
     loadDeposits,
     loadSubmissionOversight,
     loadWebhookLogs,
+    loadReferralAnalytics,
   ]);
 
   if (!canAccessPage || visibleTabs.length === 0) {
@@ -530,6 +577,120 @@ export function AdvertisersPage() {
     }
   }
 
+  async function handleConfirmFeeRefund(e: React.FormEvent) {
+    e.preventDefault();
+    if (!feeRefundTarget || refundingFee || !canManageBalances) return;
+
+    const feeCharged = Number(
+      feeRefundTarget.platform_fee_amount ?? feeRefundTarget.platform_fee_usd ?? 0,
+    );
+    const alreadyRefunded = Number(feeRefundTarget.refunded_fee_amount ?? 0);
+    const maxRefundable = Math.max(0, Number((feeCharged - alreadyRefunded).toFixed(8)));
+
+    let parsedAmount: number | undefined;
+    const rawAmt = feeRefundAmountUsd.trim();
+    if (rawAmt !== '') {
+      const num = Number.parseFloat(rawAmt);
+      if (!Number.isFinite(num) || num <= 0) {
+        setFeeRefundError('Partial fee refund amount must be greater than $0.00.');
+        return;
+      }
+      if (num > maxRefundable + 1e-8) {
+        setFeeRefundError(
+          `Refund amount cannot exceed remaining refundable fee (${formatMicroUsd(maxRefundable, 8)}).`,
+        );
+        return;
+      }
+      parsedAmount = Number(num.toFixed(8));
+    }
+
+    if (feeRefundReason.trim().length < 3) {
+      setFeeRefundError('Audit reason must be at least 3 characters.');
+      return;
+    }
+
+    setFeeRefundError(null);
+    setRefundingFee(true);
+    try {
+      const res = await adminApi.refundAdvertiserCampaignFee({
+        campaignId: feeRefundTarget.id,
+        ...(parsedAmount !== undefined ? { refundFeeUsd: parsedAmount } : {}),
+        reason: feeRefundReason.trim(),
+      });
+      const clawbackText =
+        res.reversed_referral_commission > 0
+          ? ` Reversed ${formatMicroUsd(res.reversed_referral_commission, 8)} referrer commission.`
+          : '';
+      pushToast({
+        variant: 'success',
+        title: 'Campaign platform fee refunded',
+        description: `Refunded ${formatMicroUsd(res.refunded_fee_usd, 8)} to advertiser available balance.${clawbackText}`,
+      });
+      setFeeRefundTarget(null);
+      setFeeRefundAmountUsd('');
+      setFeeRefundReason('');
+      await Promise.all([
+        loadCampaigns(),
+        loadAnalytics(),
+        canRefTab ? loadReferralAnalytics() : Promise.resolve(),
+      ]);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to refund campaign fee.';
+      setFeeRefundError(msg);
+      pushToast({
+        variant: 'error',
+        title: 'Fee refund failed',
+        description: msg,
+      });
+    } finally {
+      setRefundingFee(false);
+    }
+  }
+
+  function handleExportReferralCsv() {
+    if (refCommissions.length === 0) {
+      pushToast({
+        variant: 'info',
+        title: 'Nothing to export',
+        description: 'No referral commission rows are currently loaded.',
+      });
+      return;
+    }
+    const headers = [
+      'id',
+      'campaign_id',
+      'campaign_title',
+      'advertiser_username',
+      'referrer_username',
+      'commission_rate_percent',
+      'commission_amount_usd',
+      'payvora_net_revenue_usd',
+      'reversed_amount_usd',
+      'status',
+      'reversal_reason',
+      'created_at',
+      'released_at',
+      'reversed_at',
+    ];
+    const rows = refCommissions.map((rc) => [
+      rc.id,
+      rc.campaign_id ?? rc.campaign?.id ?? '',
+      rc.campaign?.title ?? '',
+      rc.advertiser?.username ? `@${rc.advertiser.username}` : rc.advertiser_id ?? '',
+      rc.referrer?.username ? `@${rc.referrer.username}` : rc.referrer_user_id,
+      rc.commission_rate,
+      rc.commission_amount,
+      rc.payvora_net_revenue,
+      rc.reversed_amount,
+      rc.status,
+      rc.reversal_reason ?? '',
+      rc.created_at,
+      rc.released_at ?? '',
+      rc.reversed_at ?? '',
+    ]);
+    triggerCsvDownload('advertiser-referral-commissions.csv', buildCsvContent(headers, rows));
+  }
+
   async function handleRunSlaCheck() {
     if (!canRunSlaCheck || runningSlaCheck) return;
     setRunningSlaCheck(true);
@@ -602,6 +763,7 @@ export function AdvertisersPage() {
             else if (activeTab === 'deposits') void loadDeposits();
             else if (activeTab === 'submissions') void loadSubmissionOversight();
             else if (activeTab === 'webhooks') void loadWebhookLogs();
+            else if (activeTab === 'referrals') void loadReferralAnalytics();
           }}
           className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-700 bg-[#0B1120] px-3.5 text-xs font-medium text-slate-200 hover:bg-slate-800 whitespace-nowrap"
         >
@@ -613,97 +775,133 @@ export function AdvertisersPage() {
       {/* Top KPI Cards */}
       {canViewDashboard ? (
         analyticsLoading && !analytics ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-            {Array.from({ length: 6 }).map((_, i) => (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {Array.from({ length: 8 }).map((_, i) => (
               <div key={i} className="h-24 animate-pulse rounded-xl bg-slate-800/50" />
             ))}
           </div>
         ) : analytics ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-            <div className="fintech-card rounded-xl p-4">
-              <p className="text-xs text-slate-400">Total Advertisers</p>
-              <p className="mt-2 font-mono text-2xl font-bold tabular-nums text-slate-100">
-                {formatNumber(analytics.totalAdvertisers)}
-              </p>
-              <p className="mt-1 text-[11px] text-slate-500">Registered bot sponsors</p>
-            </div>
+          (() => {
+            const grossFee = analytics.advertiserFeeRevenueUsd ?? 0;
+            const refundedFee = analytics.advertiserFeeRefundedUsd ?? 0;
+            const refTotal = analytics.advertiserReferralTotalUsd ?? 0;
+            const refPending = analytics.advertiserReferralPendingUsd ?? 0;
+            const refAvail = analytics.advertiserReferralAvailableUsd ?? 0;
+            const refRev = analytics.advertiserReferralReversedUsd ?? 0;
+            const netFee =
+              analytics.advertiserNetFeeRevenueUsd ??
+              Math.max(0, grossFee - refundedFee - refTotal);
 
-            <div className="fintech-card rounded-xl p-4">
-              <p className="text-xs text-slate-400">Active Campaigns</p>
-              <p className="mt-2 font-mono text-2xl font-bold tabular-nums text-sky-400">
-                {formatNumber(analytics.activeCampaigns)}
-              </p>
-              <p className="mt-1 text-[11px] text-slate-500">Escrow-backed live jobs</p>
-            </div>
+            return (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="fintech-card rounded-xl p-4">
+                  <p className="text-xs text-slate-400">Total Advertisers</p>
+                  <p className="mt-2 font-mono text-2xl font-bold tabular-nums text-slate-100">
+                    {formatNumber(analytics.totalAdvertisers)}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-500">Registered bot sponsors</p>
+                </div>
 
-            <div className="fintech-card rounded-xl p-4">
-              <p className="text-xs text-slate-400">Total Deposited</p>
-              <p className="mt-2 font-mono text-xl font-bold tabular-nums text-emerald-400">
-                {formatUsd(analytics.totalDepositedUsd)}
-              </p>
-              <p className="mt-1 font-mono text-[11px] tabular-nums text-amber-300/90">
-                {formatCoins(usdToCoins(analytics.totalDepositedUsd))}
-              </p>
-            </div>
+                <div className="fintech-card rounded-xl p-4">
+                  <p className="text-xs text-slate-400">Active Campaigns</p>
+                  <p className="mt-2 font-mono text-2xl font-bold tabular-nums text-sky-400">
+                    {formatNumber(analytics.activeCampaigns)}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-500">Escrow-backed live jobs</p>
+                </div>
 
-            <div className="fintech-card rounded-xl p-4">
-              <p className="text-xs text-slate-400">Escrow Reserved</p>
-              <p className="mt-2 font-mono text-xl font-bold tabular-nums text-indigo-300">
-                {formatUsd(analytics.totalReservedUsd)}
-              </p>
-              <p className="mt-1 font-mono text-[11px] tabular-nums text-amber-300/90">
-                {formatCoins(usdToCoins(analytics.totalReservedUsd))}
-              </p>
-            </div>
+                <div className="fintech-card rounded-xl p-4">
+                  <p className="text-xs text-slate-400">Total Deposited</p>
+                  <p className="mt-2 font-mono text-xl font-bold tabular-nums text-emerald-400">
+                    {formatUsd(analytics.totalDepositedUsd)}
+                  </p>
+                  <p className="mt-1 font-mono text-[11px] tabular-nums text-amber-300/90">
+                    {formatCoins(usdToCoins(analytics.totalDepositedUsd))}
+                  </p>
+                </div>
 
-            <div className="fintech-card rounded-xl p-4">
-              <p className="text-xs text-slate-400">Available / Spent</p>
-              <p className="mt-2 font-mono text-lg font-bold tabular-nums text-slate-100">
-                {formatUsd(analytics.totalAvailableUsd)}
-              </p>
-              <p className="mt-1 font-mono text-[11px] tabular-nums text-slate-400">
-                Spent: {formatUsd(analytics.totalSpentUsd)} ({formatCoins(usdToCoins(analytics.totalSpentUsd))})
-              </p>
-            </div>
+                <div className="fintech-card rounded-xl p-4">
+                  <p className="text-xs text-slate-400">Escrow Reserved</p>
+                  <p className="mt-2 font-mono text-xl font-bold tabular-nums text-indigo-300">
+                    {formatUsd(analytics.totalReservedUsd)}
+                  </p>
+                  <p className="mt-1 font-mono text-[11px] tabular-nums text-slate-400">
+                    Avail: {formatUsd(analytics.totalAvailableUsd)} · Spent:{' '}
+                    {formatUsd(analytics.totalSpentUsd)}
+                  </p>
+                </div>
 
-            <div
-              className={`fintech-card rounded-xl p-4 ${
-                analytics.unresolvedDiscrepancies > 0 ||
-                (analytics.stalePendingSubmissions ?? stalePendingCount) > 0
-                  ? 'border-amber-500/40 bg-amber-500/5'
-                  : ''
-              }`}
-            >
-              <p className="text-xs text-slate-400">Discrepancies / SLA</p>
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <p
-                  className={`font-mono text-2xl font-bold tabular-nums ${
-                    analytics.unresolvedDiscrepancies > 0 ? 'text-amber-300' : 'text-emerald-400'
+                <div className="fintech-card rounded-xl p-4">
+                  <p className="text-xs text-slate-400">Gross Platform Fees</p>
+                  <p className="mt-2 font-mono text-xl font-bold tabular-nums text-sky-300">
+                    {formatMicroUsd(grossFee, 8)}
+                  </p>
+                  <p className="mt-1 font-mono text-[11px] tabular-nums text-slate-400">
+                    Refunded: {formatMicroUsd(refundedFee, 8)}
+                  </p>
+                </div>
+
+                <div className="fintech-card rounded-xl p-4">
+                  <p className="text-xs text-slate-400">Referral Commissions</p>
+                  <p className="mt-2 font-mono text-xl font-bold tabular-nums text-amber-300">
+                    {formatMicroUsd(refTotal, 8)}
+                  </p>
+                  <p className="mt-1 font-mono text-[11px] tabular-nums text-slate-400">
+                    Pend: {formatMicroUsd(refPending, 6)} · Avail: {formatMicroUsd(refAvail, 6)}
+                    {refRev > 0 ? ` · Rev: ${formatMicroUsd(refRev, 6)}` : ''}
+                  </p>
+                </div>
+
+                <div className="fintech-card rounded-xl p-4">
+                  <p className="text-xs text-slate-400">Payvora Net Fee Revenue</p>
+                  <p className="mt-2 font-mono text-xl font-bold tabular-nums text-emerald-400">
+                    {formatMicroUsd(netFee, 8)}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    After fee refunds &amp; referrer share
+                  </p>
+                </div>
+
+                <div
+                  className={`fintech-card rounded-xl p-4 ${
+                    analytics.unresolvedDiscrepancies > 0 ||
+                    (analytics.stalePendingSubmissions ?? stalePendingCount) > 0
+                      ? 'border-amber-500/40 bg-amber-500/5'
+                      : ''
                   }`}
                 >
-                  {formatNumber(analytics.unresolvedDiscrepancies)}
-                </p>
-                {analytics.unresolvedDiscrepancies > 0 ? (
-                  <span className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
-                    <AlertTriangle className="h-3 w-3" />
-                    <span>Audit</span>
-                  </span>
-                ) : null}
-                {(analytics.stalePendingSubmissions ?? stalePendingCount) > 0 ? (
-                  <span className="inline-flex items-center gap-1 rounded border border-red-500/40 bg-red-500/15 px-2 py-0.5 text-[10px] font-semibold text-red-300">
-                    <Clock className="h-3 w-3" />
-                    <span>
-                      {formatNumber(analytics.stalePendingSubmissions ?? stalePendingCount)} Overdue ≥
-                      {analytics.slaHours ?? slaHours}h
-                    </span>
-                  </span>
-                ) : null}
+                  <p className="text-xs text-slate-400">Discrepancies / SLA</p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <p
+                      className={`font-mono text-2xl font-bold tabular-nums ${
+                        analytics.unresolvedDiscrepancies > 0 ? 'text-amber-300' : 'text-emerald-400'
+                      }`}
+                    >
+                      {formatNumber(analytics.unresolvedDiscrepancies)}
+                    </p>
+                    {analytics.unresolvedDiscrepancies > 0 ? (
+                      <span className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                        <AlertTriangle className="h-3 w-3" />
+                        <span>Audit</span>
+                      </span>
+                    ) : null}
+                    {(analytics.stalePendingSubmissions ?? stalePendingCount) > 0 ? (
+                      <span className="inline-flex items-center gap-1 rounded border border-red-500/40 bg-red-500/15 px-2 py-0.5 text-[10px] font-semibold text-red-300">
+                        <Clock className="h-3 w-3" />
+                        <span>
+                          {formatNumber(analytics.stalePendingSubmissions ?? stalePendingCount)} Overdue ≥
+                          {analytics.slaHours ?? slaHours}h
+                        </span>
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Unresolved logs · {analytics.slaHours ?? slaHours}h SLA window
+                  </p>
+                </div>
               </div>
-              <p className="mt-1 text-[11px] text-slate-500">
-                Unresolved logs · {analytics.slaHours ?? slaHours}h SLA window
-              </p>
-            </div>
-          </div>
+            );
+          })()
         ) : null
       ) : null}
 
@@ -988,13 +1186,14 @@ export function AdvertisersPage() {
                 <table className="w-full text-left text-sm">
                   <thead className="border-b border-slate-800/80 bg-[#060913] text-xs font-medium text-slate-400">
                     <tr>
-                      <th className="px-5 py-3">Campaign / Task</th>
+                      <th className="px-5 py-3">Campaign / Billing</th>
                       <th className="px-5 py-3">Advertiser</th>
                       <th className="px-5 py-3 text-right">Reward / Slot</th>
-                      <th className="px-5 py-3 text-right">Budget / Reserved / Spent</th>
+                      <th className="px-5 py-3 text-right">Pool / Fee / Escrow</th>
+                      <th className="px-5 py-3 text-right">Referral &amp; Net Fee</th>
                       <th className="px-5 py-3">Completions</th>
                       <th className="px-5 py-3">Status</th>
-                      <th className="px-5 py-3 text-right">Moderation</th>
+                      <th className="px-5 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60">
@@ -1021,10 +1220,31 @@ export function AdvertisersPage() {
                       const canModerate =
                         camp.status !== 'completed' && camp.status !== 'cancelled';
                       const campCategory = camp.category ?? camp.task?.category;
+                      const billingModel = camp.billing_model ?? 'upfront_fee';
                       const grossBudget = camp.gross_budget ?? camp.total_budget_usd ?? 0;
+                      const workerPool =
+                        camp.worker_pool_amount ?? Number((rewardUsd * maxSlots).toFixed(8));
+                      const platformFee =
+                        camp.platform_fee_amount ?? camp.platform_fee_usd ?? 0;
+                      const refundedFee = camp.refunded_fee_amount ?? 0;
+                      const remainingRefundableFee = Math.max(
+                        0,
+                        Number((platformFee - refundedFee).toFixed(8)),
+                      );
                       const reservedRemaining =
                         camp.reserved_remaining ?? camp.reserved_usd ?? 0;
                       const spentAmount = camp.spent_amount ?? camp.spent_usd ?? 0;
+                      const refComm = camp.referral_commission;
+                      const refCommAmount =
+                        refComm?.commission_amount ?? camp.referral_commission_amount ?? 0;
+                      const payvoraNet =
+                        refComm?.payvora_net_revenue ??
+                        camp.payvora_net_revenue ??
+                        Math.max(0, remainingRefundableFee - refCommAmount);
+                      const canRefundFee =
+                        canManageBalances &&
+                        billingModel === 'upfront_fee' &&
+                        remainingRefundableFee > 0;
 
                       return (
                         <tr key={camp.id} className="hover:bg-slate-800/30">
@@ -1032,10 +1252,13 @@ export function AdvertisersPage() {
                             <p className="font-medium text-slate-100">
                               {camp.title || camp.task?.title || 'Advertiser Campaign'}
                             </p>
-                            <p className="mt-0.5 font-mono text-[11px] text-slate-400">
-                              {camp.id.slice(0, 12)}
-                              {campCategory ? ` · ${campCategory}` : ''}
-                            </p>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                              <StatusBadge status={billingModel} />
+                              <span className="font-mono text-[11px] text-slate-400">
+                                {camp.id.slice(0, 10)}
+                                {campCategory ? ` · ${campCategory}` : ''}
+                              </span>
+                            </div>
                             {camp.flag_reason ? (
                               <p className="mt-1 text-[11px] text-amber-300">{camp.flag_reason}</p>
                             ) : null}
@@ -1051,20 +1274,67 @@ export function AdvertisersPage() {
                                 TG: {camp.advertiser.telegram_id}
                               </p>
                             ) : null}
+                            {camp.advertiser?.referred_by_user_id ? (
+                              <span className="mt-1 inline-flex items-center rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                                Referred Sponsor
+                              </span>
+                            ) : null}
                           </td>
                           <td className="px-5 py-3.5 text-right font-mono tabular-nums">
                             <p className="font-semibold text-amber-300">
                               {formatCoins(rewardCoins)}
                             </p>
-                            <p className="text-[11px] text-slate-500">{formatUsd(rewardUsd)}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {formatMicroUsd(rewardUsd, 6)}
+                            </p>
                           </td>
                           <td className="px-5 py-3.5 text-right font-mono text-xs tabular-nums">
-                            <p className="text-slate-100">Budget: {formatUsd(grossBudget)}</p>
-                            <p className="text-indigo-300">Res: {formatUsd(reservedRemaining)}</p>
-                            <p className="text-emerald-400">Spent: {formatUsd(spentAmount)}</p>
+                            <p className="text-slate-100">
+                              Pool: {formatMicroUsd(workerPool, 6)} · Total:{' '}
+                              {formatMicroUsd(grossBudget, 6)}
+                            </p>
+                            <p className="text-sky-300">
+                              Fee: {formatMicroUsd(platformFee, 8)}
+                              {refundedFee > 0 ? (
+                                <span className="text-amber-300">
+                                  {' '}
+                                  (Ref: {formatMicroUsd(refundedFee, 8)})
+                                </span>
+                              ) : null}
+                            </p>
+                            <p className="text-indigo-300">
+                              Res: {formatMicroUsd(reservedRemaining, 6)} · Spent:{' '}
+                              <span className="text-emerald-400">
+                                {formatMicroUsd(spentAmount, 6)}
+                              </span>
+                            </p>
+                          </td>
+                          <td className="px-5 py-3.5 text-right font-mono text-xs tabular-nums">
+                            {refComm || refCommAmount > 0 ? (
+                              <div className="space-y-1">
+                                <p className="text-amber-300">
+                                  Ref: {formatMicroUsd(refCommAmount, 8)}
+                                </p>
+                                {refComm?.status ? (
+                                  <div className="flex justify-end">
+                                    <StatusBadge status={refComm.status} />
+                                  </div>
+                                ) : null}
+                                <p className="text-[11px] text-emerald-400">
+                                  Net: {formatMicroUsd(payvoraNet, 8)}
+                                </p>
+                              </div>
+                            ) : (
+                              <div>
+                                <p className="text-[11px] text-slate-500">No Referrer</p>
+                                <p className="text-emerald-400">
+                                  Net: {formatMicroUsd(payvoraNet, 8)}
+                                </p>
+                              </div>
+                            )}
                           </td>
                           <td className="px-5 py-3.5">
-                            <div className="w-32">
+                            <div className="w-28">
                               <div className="flex justify-between font-mono text-xs tabular-nums text-slate-300">
                                 <span>
                                   {formatNumber(completed)}/{formatNumber(maxSlots)}
@@ -1083,74 +1353,92 @@ export function AdvertisersPage() {
                             <StatusBadge status={camp.status} />
                           </td>
                           <td className="px-5 py-3.5 text-right">
-                            {canModerate ? (
-                              <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                                {camp.status === 'active' || camp.status === 'flagged' ? (
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              {canModerate ? (
+                                <>
+                                  {camp.status === 'active' || camp.status === 'flagged' ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCampModerationTarget({
+                                          campaign: camp,
+                                          nextStatus: 'paused',
+                                        });
+                                        setCampReason('');
+                                      }}
+                                      className="inline-flex items-center gap-1 rounded border border-slate-700 px-2 py-1 text-xs text-slate-300 hover:bg-slate-800"
+                                    >
+                                      <Pause className="h-3 w-3" />
+                                      <span>Pause</span>
+                                    </button>
+                                  ) : null}
+                                  {camp.status === 'paused' || camp.status === 'suspended' ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCampModerationTarget({
+                                          campaign: camp,
+                                          nextStatus: 'active',
+                                        });
+                                        setCampReason('');
+                                      }}
+                                      className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-xs text-emerald-300 hover:bg-emerald-500/20"
+                                    >
+                                      <Play className="h-3 w-3" />
+                                      <span>Activate</span>
+                                    </button>
+                                  ) : null}
                                   <button
                                     type="button"
                                     onClick={() => {
                                       setCampModerationTarget({
                                         campaign: camp,
-                                        nextStatus: 'paused',
+                                        nextStatus: 'cancelled',
                                       });
                                       setCampReason('');
                                     }}
-                                    className="inline-flex items-center gap-1 rounded border border-slate-700 px-2 py-1 text-xs text-slate-300 hover:bg-slate-800"
+                                    className="inline-flex items-center gap-1 rounded border border-blue-500/35 bg-blue-500/10 px-2 py-1 text-xs font-medium text-blue-300 hover:bg-blue-500/20"
                                   >
-                                    <Pause className="h-3 w-3" />
-                                    <span>Pause</span>
+                                    <Coins className="h-3 w-3" />
+                                    <span>Cancel &amp; Refund</span>
                                   </button>
-                                ) : null}
-                                {camp.status === 'paused' || camp.status === 'suspended' ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setCampModerationTarget({
-                                        campaign: camp,
-                                        nextStatus: 'active',
-                                      });
-                                      setCampReason('');
-                                    }}
-                                    className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-xs text-emerald-300 hover:bg-emerald-500/20"
-                                  >
-                                    <Play className="h-3 w-3" />
-                                    <span>Activate</span>
-                                  </button>
-                                ) : null}
+                                  {camp.status !== 'suspended' ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCampModerationTarget({
+                                          campaign: camp,
+                                          nextStatus: 'suspended',
+                                        });
+                                        setCampReason('');
+                                      }}
+                                      className="inline-flex items-center gap-1 rounded border border-red-500/40 bg-red-500/10 px-2 py-1 text-xs font-medium text-red-300 hover:bg-red-500/20"
+                                    >
+                                      <XCircle className="h-3 w-3" />
+                                      <span>Suspend</span>
+                                    </button>
+                                  ) : null}
+                                </>
+                              ) : (
+                                <span className="text-xs text-slate-500">Finalized</span>
+                              )}
+
+                              {canRefundFee ? (
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setCampModerationTarget({
-                                      campaign: camp,
-                                      nextStatus: 'cancelled',
-                                    });
-                                    setCampReason('');
+                                    setFeeRefundTarget(camp);
+                                    setFeeRefundAmountUsd('');
+                                    setFeeRefundReason('');
+                                    setFeeRefundError(null);
                                   }}
-                                  className="inline-flex items-center gap-1 rounded border border-blue-500/35 bg-blue-500/10 px-2 py-1 text-xs font-medium text-blue-300 hover:bg-blue-500/20"
+                                  className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-300 hover:bg-amber-500/20 whitespace-nowrap"
                                 >
-                                  <Coins className="h-3 w-3" />
-                                  <span>Cancel & Refund</span>
+                                  <Receipt className="h-3 w-3" />
+                                  <span>Refund Fee</span>
                                 </button>
-                                {camp.status !== 'suspended' ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setCampModerationTarget({
-                                        campaign: camp,
-                                        nextStatus: 'suspended',
-                                      });
-                                      setCampReason('');
-                                    }}
-                                    className="inline-flex items-center gap-1 rounded border border-red-500/40 bg-red-500/10 px-2 py-1 text-xs font-medium text-red-300 hover:bg-red-500/20"
-                                  >
-                                    <XCircle className="h-3 w-3" />
-                                    <span>Suspend</span>
-                                  </button>
-                                ) : null}
-                              </div>
-                            ) : (
-                              <span className="text-xs text-slate-500">Finalized</span>
-                            )}
+                              ) : null}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -1861,6 +2149,219 @@ export function AdvertisersPage() {
         </div>
       ) : null}
 
+      {/* TAB 6: REFERRAL ANALYTICS */}
+      {activeTab === 'referrals' && visibleTabs.includes('referrals') ? (
+        <div className="space-y-5">
+          {refSummary ? (
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+              <div className="fintech-card rounded-xl p-4">
+                <p className="text-xs text-slate-400">Total Commissions</p>
+                <p className="mt-1.5 font-mono text-lg font-bold tabular-nums text-slate-100">
+                  {formatMicroUsd(refSummary.totalCommissionsUsd, 8)}
+                </p>
+                <p className="mt-0.5 font-mono text-[11px] text-amber-300/90">
+                  {formatCoins(usdToCoins(refSummary.totalCommissionsUsd))}
+                </p>
+              </div>
+              <div className="fintech-card rounded-xl p-4">
+                <p className="text-xs text-slate-400">Pending Escrow</p>
+                <p className="mt-1.5 font-mono text-lg font-bold tabular-nums text-amber-300">
+                  {formatMicroUsd(refSummary.pendingCommissionsUsd, 8)}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">Held until campaign completes</p>
+              </div>
+              <div className="fintech-card rounded-xl p-4">
+                <p className="text-xs text-slate-400">Available / Released</p>
+                <p className="mt-1.5 font-mono text-lg font-bold tabular-nums text-emerald-400">
+                  {formatMicroUsd(refSummary.availableCommissionsUsd, 8)}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">Credited to worker wallets</p>
+              </div>
+              <div className="fintech-card rounded-xl p-4">
+                <p className="text-xs text-slate-400">Reversed / Clawback</p>
+                <p className="mt-1.5 font-mono text-lg font-bold tabular-nums text-rose-400">
+                  {formatMicroUsd(refSummary.reversedCommissionsUsd, 8)}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">Cancelled or fee-refunded</p>
+              </div>
+              <div className="fintech-card rounded-xl p-4">
+                <p className="text-xs text-slate-400">Gross Platform Fees</p>
+                <p className="mt-1.5 font-mono text-lg font-bold tabular-nums text-sky-300">
+                  {formatMicroUsd(refSummary.grossPlatformFeeUsd, 8)}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">Referred sponsor fees</p>
+              </div>
+              <div className="fintech-card rounded-xl p-4">
+                <p className="text-xs text-slate-400">Payvora Net Revenue</p>
+                <p className="mt-1.5 font-mono text-lg font-bold tabular-nums text-emerald-300">
+                  {formatMicroUsd(refSummary.payvoraNetFeeRevenueUsd, 8)}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">Net retained after 10% share</p>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="fintech-card flex flex-wrap items-center justify-between gap-3 rounded-xl p-3.5">
+            <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-[#060913] p-1">
+              {(['all', 'pending', 'available', 'reversed'] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setRefStatusFilter(st)}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium capitalize transition-colors whitespace-nowrap ${
+                    refStatusFilter === st
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-3">
+              <p className="text-xs text-slate-400">
+                10% of upfront platform fee held <span className="font-mono">pending</span> and
+                released when campaign finishes.
+              </p>
+              <button
+                type="button"
+                disabled={refLoading || refCommissions.length === 0}
+                onClick={handleExportReferralCsv}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-700 bg-[#060913] px-3 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Export CSV</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-hidden fintech-card rounded-xl">
+            <div className="flex items-center justify-between border-b border-slate-800/80 px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <Layers className="h-4 w-4 text-emerald-400" />
+                <h2 className="text-sm font-semibold text-slate-100">
+                  Advertiser Referral Commissions Ledger
+                </h2>
+              </div>
+              <span className="font-mono text-xs text-slate-400">
+                {formatNumber(refCommissions.length)} records
+              </span>
+            </div>
+
+            {refLoading ? (
+              <TableSkeleton rows={5} cols={7} />
+            ) : refCommissions.length === 0 ? (
+              <div className="px-6 py-12 text-center text-xs text-slate-400">
+                No {refStatusFilter === 'all' ? '' : refStatusFilter} advertiser referral commissions
+                found.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-800/80 bg-[#060913] text-slate-400">
+                    <tr>
+                      <th className="px-5 py-3">Campaign</th>
+                      <th className="px-5 py-3">Advertiser</th>
+                      <th className="px-5 py-3">Referrer (Worker)</th>
+                      <th className="px-5 py-3 text-right">Fee / Rate</th>
+                      <th className="px-5 py-3 text-right">Commission</th>
+                      <th className="px-5 py-3 text-right">Payvora Net</th>
+                      <th className="px-5 py-3">Status &amp; Reversal</th>
+                      <th className="px-5 py-3 text-right">Created / Released</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60">
+                    {refCommissions.map((rc) => {
+                      const advName = rc.advertiser?.username
+                        ? `@${rc.advertiser.username}`
+                        : rc.advertiser?.first_name ||
+                          rc.advertiser_id?.slice(0, 10) ||
+                          '—';
+                      const refName = rc.referrer?.username
+                        ? `@${rc.referrer.username}`
+                        : rc.referrer?.first_name || rc.referrer_user_id.slice(0, 10);
+                      const campFee = rc.campaign?.platform_fee_amount;
+
+                      return (
+                        <tr key={rc.id} className="hover:bg-slate-800/30">
+                          <td className="px-5 py-3">
+                            <p className="font-medium text-slate-100">
+                              {rc.campaign?.title || rc.campaign_id?.slice(0, 12) || 'Campaign'}
+                            </p>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                              {rc.campaign?.status ? (
+                                <StatusBadge status={rc.campaign.status} />
+                              ) : null}
+                            </div>
+                          </td>
+                          <td className="px-5 py-3 text-slate-300">
+                            <p className="font-medium">{advName}</p>
+                            {rc.advertiser?.telegram_id ? (
+                              <p className="font-mono text-[11px] text-slate-500">
+                                TG: {rc.advertiser.telegram_id}
+                              </p>
+                            ) : null}
+                          </td>
+                          <td className="px-5 py-3 text-slate-200">
+                            <p className="font-medium">{refName}</p>
+                            <p className="font-mono text-[11px] text-slate-500">
+                              {rc.referrer?.telegram_id
+                                ? `TG: ${rc.referrer.telegram_id}`
+                                : rc.referrer_user_id.slice(0, 10)}
+                            </p>
+                          </td>
+                          <td className="px-5 py-3 text-right font-mono tabular-nums text-slate-300">
+                            <p>{typeof campFee === 'number' ? formatMicroUsd(campFee, 8) : '—'}</p>
+                            <p className="text-[11px] text-slate-500">{rc.commission_rate}% share</p>
+                          </td>
+                          <td className="px-5 py-3 text-right font-mono tabular-nums">
+                            <p className="font-semibold text-amber-300">
+                              {formatMicroUsd(rc.commission_amount, 8)}
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              {formatCoins(usdToCoins(rc.commission_amount))}
+                            </p>
+                          </td>
+                          <td className="px-5 py-3 text-right font-mono font-semibold tabular-nums text-emerald-400">
+                            {formatMicroUsd(rc.payvora_net_revenue, 8)}
+                          </td>
+                          <td className="px-5 py-3">
+                            <StatusBadge status={rc.status} />
+                            {rc.reversed_amount > 0 ? (
+                              <p className="mt-1 font-mono text-[11px] text-rose-300">
+                                Rev: {formatMicroUsd(rc.reversed_amount, 8)}
+                              </p>
+                            ) : null}
+                            {rc.reversal_reason ? (
+                              <p className="mt-0.5 max-w-xs text-[11px] text-slate-400">
+                                {rc.reversal_reason}
+                              </p>
+                            ) : null}
+                          </td>
+                          <td className="px-5 py-3 text-right font-mono tabular-nums text-slate-400">
+                            <p>{formatDateTime(rc.created_at)}</p>
+                            {rc.released_at ? (
+                              <p className="text-[11px] text-emerald-400/90">
+                                Rel: {formatDateTime(rc.released_at)}
+                              </p>
+                            ) : rc.reversed_at ? (
+                              <p className="text-[11px] text-rose-400/90">
+                                Rev: {formatDateTime(rc.reversed_at)}
+                              </p>
+                            ) : null}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : null}
+
       {/* Advertiser Details Modal */}
       <Modal
         open={Boolean(detailAdvertiser)}
@@ -1896,6 +2397,10 @@ export function AdvertisersPage() {
                   { id: 'ledger', label: `Ledger (${detailData.ledger?.length ?? 0})` },
                   { id: 'invoices', label: `Invoices (${detailData.invoices?.length ?? 0})` },
                   { id: 'campaigns', label: `Campaigns (${detailData.campaigns?.length ?? 0})` },
+                  {
+                    id: 'referrals',
+                    label: `Referrals (${detailData.referralCommissions?.length ?? 0})`,
+                  },
                   {
                     id: 'notifications',
                     label: `Bot Alerts (${detailData.notifications?.length ?? 0})`,
@@ -1979,6 +2484,22 @@ export function AdvertisersPage() {
                       {formatDateTime(profileAdv.created_at)}
                     </span>
                   </div>
+                  <div>
+                    <span className="text-slate-400">Referred By Worker: </span>
+                    {profileAdv.referred_by_user_id ? (
+                      <span className="font-mono text-emerald-300">
+                        {profileAdv.referred_by_user_id}
+                      </span>
+                    ) : (
+                      <span className="text-slate-500">Direct Sign-up</span>
+                    )}
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Last Active: </span>
+                    <span className="font-mono text-slate-200">
+                      {formatDateTime(profileAdv.last_active_at)}
+                    </span>
+                  </div>
                   {profileAdv.suspicion_note ? (
                     <div className="sm:col-span-2">
                       <span className="text-amber-300">Suspicion Note: </span>
@@ -2002,22 +2523,32 @@ export function AdvertisersPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/60">
-                      {detailData.ledger.map((entry) => (
-                        <tr key={entry.id}>
-                          <td className="px-4 py-2.5 font-mono text-slate-200">
-                            {entry.entry_type ?? entry.type ?? '—'}
-                          </td>
-                          <td className="max-w-xs truncate px-4 py-2.5 text-slate-300">
-                            {entry.description || entry.reference_id || '—'}
-                          </td>
-                          <td className="px-4 py-2.5 text-right font-mono font-semibold text-emerald-400">
-                            {formatUsd(entry.amount)}
-                          </td>
-                          <td className="px-4 py-2.5 text-right font-mono text-slate-400">
-                            {formatDateTime(entry.created_at)}
-                          </td>
-                        </tr>
-                      ))}
+                      {detailData.ledger.map((entry) => {
+                        const rawType = entry.entry_type ?? entry.type ?? '';
+                        const isNeg = entry.amount < 0;
+                        return (
+                          <tr key={entry.id}>
+                            <td className="px-4 py-2.5 text-slate-200">
+                              <span className="font-medium">{formatLedgerEntryLabel(rawType)}</span>
+                            </td>
+                            <td className="max-w-xs truncate px-4 py-2.5 text-slate-300">
+                              {entry.description || entry.reference_id || '—'}
+                            </td>
+                            <td
+                              className={`px-4 py-2.5 text-right font-mono font-semibold tabular-nums ${
+                                isNeg ? 'text-rose-400' : 'text-emerald-400'
+                              }`}
+                            >
+                              {isNeg
+                                ? `-${formatMicroUsd(Math.abs(entry.amount), 8)}`
+                                : `+${formatMicroUsd(entry.amount, 8)}`}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-mono text-slate-400">
+                              {formatDateTime(entry.created_at)}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -2086,29 +2617,95 @@ export function AdvertisersPage() {
                     <thead className="border-b border-slate-800 bg-[#060913] text-slate-400">
                       <tr>
                         <th className="px-4 py-2.5">Campaign</th>
+                        <th className="px-4 py-2.5">Billing</th>
                         <th className="px-4 py-2.5 text-right">Budget</th>
+                        <th className="px-4 py-2.5 text-right">Platform Fee</th>
                         <th className="px-4 py-2.5 text-right">Spent</th>
                         <th className="px-4 py-2.5">Status</th>
                         <th className="px-4 py-2.5 text-right">Created</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/60">
-                      {detailData.campaigns.map((c) => (
-                        <tr key={c.id}>
+                      {detailData.campaigns.map((c) => {
+                        const feeAmt = c.platform_fee_amount ?? c.platform_fee_usd ?? 0;
+                        const refFee = c.refunded_fee_amount ?? 0;
+                        return (
+                          <tr key={c.id}>
+                            <td className="px-4 py-2.5 text-slate-200">
+                              {c.title || c.task?.title || c.id.slice(0, 12)}
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <StatusBadge status={c.billing_model ?? 'upfront_fee'} />
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-mono text-slate-200">
+                              {formatMicroUsd(c.gross_budget ?? c.total_budget_usd ?? 0, 6)}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-mono text-sky-300">
+                              {formatMicroUsd(feeAmt, 8)}
+                              {refFee > 0 ? (
+                                <span className="block text-[10px] text-amber-300">
+                                  Ref: {formatMicroUsd(refFee, 8)}
+                                </span>
+                              ) : null}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-mono text-emerald-400">
+                              {formatMicroUsd(c.spent_amount ?? c.spent_usd ?? 0, 6)}
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <StatusBadge status={c.status} />
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-mono text-slate-400">
+                              {formatDateTime(c.created_at)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="py-8 text-center text-xs text-slate-400">
+                  No campaigns created by this advertiser yet.
+                </p>
+              )
+            ) : null}
+
+            {detailTab === 'referrals' ? (
+              detailData.referralCommissions?.length ? (
+                <div className="overflow-x-auto rounded-lg border border-slate-800">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-800 bg-[#060913] text-slate-400">
+                      <tr>
+                        <th className="px-4 py-2.5">Campaign</th>
+                        <th className="px-4 py-2.5">Referrer</th>
+                        <th className="px-4 py-2.5 text-right">Commission</th>
+                        <th className="px-4 py-2.5 text-right">Payvora Net</th>
+                        <th className="px-4 py-2.5">Status</th>
+                        <th className="px-4 py-2.5 text-right">Date</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60">
+                      {detailData.referralCommissions.map((rc) => (
+                        <tr key={rc.id}>
                           <td className="px-4 py-2.5 text-slate-200">
-                            {c.title || c.task?.title || c.id.slice(0, 12)}
+                            {rc.campaign?.title || rc.campaign_id?.slice(0, 12) || '—'}
                           </td>
-                          <td className="px-4 py-2.5 text-right font-mono text-slate-200">
-                            {formatUsd(c.gross_budget ?? c.total_budget_usd ?? 0)}
+                          <td className="px-4 py-2.5 font-mono text-slate-300">
+                            {rc.referrer?.username
+                              ? `@${rc.referrer.username}`
+                              : rc.referrer_user_id.slice(0, 10)}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono font-semibold text-amber-300">
+                            {formatMicroUsd(rc.commission_amount, 8)}
                           </td>
                           <td className="px-4 py-2.5 text-right font-mono text-emerald-400">
-                            {formatUsd(c.spent_amount ?? c.spent_usd ?? 0)}
+                            {formatMicroUsd(rc.payvora_net_revenue, 8)}
                           </td>
                           <td className="px-4 py-2.5">
-                            <StatusBadge status={c.status} />
+                            <StatusBadge status={rc.status} />
                           </td>
                           <td className="px-4 py-2.5 text-right font-mono text-slate-400">
-                            {formatDateTime(c.created_at)}
+                            {formatDateTime(rc.created_at)}
                           </td>
                         </tr>
                       ))}
@@ -2117,7 +2714,7 @@ export function AdvertisersPage() {
                 </div>
               ) : (
                 <p className="py-8 text-center text-xs text-slate-400">
-                  No campaigns created by this advertiser yet.
+                  No advertiser referral commissions associated with this account.
                 </p>
               )
             ) : null}
@@ -2409,6 +3006,151 @@ export function AdvertisersPage() {
               </button>
             </div>
           </form>
+        ) : null}
+      </Modal>
+
+      {/* Refund Campaign Platform Fee Modal */}
+      <Modal
+        open={Boolean(feeRefundTarget)}
+        title="Refund Campaign Platform Fee"
+        subtitle={
+          feeRefundTarget
+            ? `${feeRefundTarget.title || feeRefundTarget.task?.title || feeRefundTarget.id}`
+            : undefined
+        }
+        onClose={() => {
+          if (!refundingFee) {
+            setFeeRefundTarget(null);
+            setFeeRefundError(null);
+          }
+        }}
+        busy={refundingFee}
+      >
+        {feeRefundTarget ? (
+          (() => {
+            const totalFee = Number(
+              feeRefundTarget.platform_fee_amount ?? feeRefundTarget.platform_fee_usd ?? 0,
+            );
+            const alreadyRefunded = Number(feeRefundTarget.refunded_fee_amount ?? 0);
+            const maxRefundable = Math.max(0, Number((totalFee - alreadyRefunded).toFixed(8)));
+            const linkedRefAmt =
+              feeRefundTarget.referral_commission?.commission_amount ??
+              feeRefundTarget.referral_commission_amount ??
+              0;
+
+            return (
+              <form onSubmit={(e) => void handleConfirmFeeRefund(e)} className="space-y-4">
+                <div className="grid grid-cols-3 gap-3 rounded-lg border border-slate-800 bg-[#060913] p-3.5 text-xs">
+                  <div>
+                    <p className="text-slate-400">Fee Charged</p>
+                    <p className="mt-1 font-mono font-semibold text-sky-300">
+                      {formatMicroUsd(totalFee, 8)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-slate-400">Already Refunded</p>
+                    <p className="mt-1 font-mono font-semibold text-slate-300">
+                      {formatMicroUsd(alreadyRefunded, 8)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-slate-400">Remaining Fee</p>
+                    <p className="mt-1 font-mono font-semibold text-emerald-400">
+                      {formatMicroUsd(maxRefundable, 8)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-200">
+                  Refunding platform fee credits the advertiser&apos;s{' '}
+                  <span className="font-mono font-semibold">available_balance</span> and records a{' '}
+                  <span className="font-mono">fee_refund</span> ledger entry.
+                  {linkedRefAmt > 0 ? (
+                    <span>
+                      {' '}
+                      Linked referrer commission (
+                      <span className="font-mono font-semibold">
+                        {formatMicroUsd(linkedRefAmt, 8)}
+                      </span>
+                      ) will be proportionally reversed/clawed back automatically.
+                    </span>
+                  ) : null}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="fee-refund-amount"
+                    className="mb-1 block text-xs font-medium text-slate-300"
+                  >
+                    Partial Fee Refund USD (Optional — leave blank for full{' '}
+                    {formatMicroUsd(maxRefundable, 8)})
+                  </label>
+                  <input
+                    id="fee-refund-amount"
+                    type="number"
+                    min="0.000001"
+                    max={maxRefundable}
+                    step="0.000001"
+                    value={feeRefundAmountUsd}
+                    onChange={(e) => {
+                      setFeeRefundAmountUsd(e.target.value);
+                      if (feeRefundError) setFeeRefundError(null);
+                    }}
+                    placeholder={String(maxRefundable)}
+                    className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100 placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="fee-refund-reason"
+                    className="mb-1 block text-xs font-medium text-slate-300"
+                  >
+                    Mandatory Audit Reason <span className="text-red-400">*</span>
+                  </label>
+                  <textarea
+                    id="fee-refund-reason"
+                    rows={3}
+                    required
+                    value={feeRefundReason}
+                    onChange={(e) => {
+                      setFeeRefundReason(e.target.value);
+                      if (feeRefundError) setFeeRefundError(null);
+                    }}
+                    placeholder="Goodwill platform fee waiver or billing discrepancy adjustment"
+                    className="w-full rounded-lg border border-slate-800 bg-[#060913] p-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                {feeRefundError ? (
+                  <div className="rounded-lg border border-red-500/40 bg-red-950/50 px-3 py-2 text-xs text-red-300">
+                    {feeRefundError}
+                  </div>
+                ) : null}
+
+                <div className="flex justify-end gap-3 pt-1">
+                  <button
+                    type="button"
+                    disabled={refundingFee}
+                    onClick={() => {
+                      setFeeRefundTarget(null);
+                      setFeeRefundError(null);
+                    }}
+                    className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={refundingFee}
+                    className="rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
+                  >
+                    {refundingFee ? 'Processing Refund...' : 'Confirm Fee Refund'}
+                  </button>
+                </div>
+              </form>
+            );
+          })()
         ) : null}
       </Modal>
     </div>

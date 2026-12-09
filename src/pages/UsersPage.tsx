@@ -14,9 +14,11 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { adminApi } from '../lib/adminApi';
 import { hasPermission } from '../lib/rbac';
+import { getTransactionBadgeMeta } from '../lib/activityChart';
 import {
   formatCoins,
   formatDateTime,
+  formatMicroUsd,
   formatNumber,
   formatUsd,
   generateIdempotencyKey,
@@ -647,23 +649,32 @@ export function UsersPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/60">
-                      {detailData.transactions.map((tx) => (
-                        <tr key={tx.id}>
-                          <td className="px-4 py-2.5 font-mono text-slate-200">{tx.type}</td>
-                          <td className="max-w-xs truncate px-4 py-2.5 text-slate-300">
-                            {tx.description || tx.reference || tx.reference_id || '—'}
-                          </td>
-                          <td className="px-4 py-2.5">
-                            <StatusBadge status={tx.status || 'completed'} />
-                          </td>
-                          <td className="px-4 py-2.5 text-right font-mono font-semibold text-emerald-400">
-                            {formatUsd(tx.amount)}
-                          </td>
-                          <td className="px-4 py-2.5 text-right font-mono text-slate-400">
-                            {formatDateTime(tx.created_at)}
-                          </td>
-                        </tr>
-                      ))}
+                      {detailData.transactions.map((tx) => {
+                        const typeMeta = getTransactionBadgeMeta(tx.type, tx.amount);
+                        const absUsd = formatMicroUsd(Math.abs(tx.amount), 8);
+                        const signedAmount = typeMeta.isOutflow ? `-${absUsd}` : `+${absUsd}`;
+                        return (
+                          <tr key={tx.id}>
+                            <td className="px-4 py-2.5 text-slate-200">{typeMeta.label}</td>
+                            <td className="max-w-xs truncate px-4 py-2.5 text-slate-300">
+                              {tx.description || tx.reference || tx.reference_id || '—'}
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <StatusBadge status={tx.status || 'completed'} />
+                            </td>
+                            <td
+                              className={`px-4 py-2.5 text-right font-mono font-semibold tabular-nums ${
+                                typeMeta.isOutflow ? 'text-rose-400' : 'text-emerald-400'
+                              }`}
+                            >
+                              {signedAmount}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-mono text-slate-400">
+                              {formatDateTime(tx.created_at)}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -846,8 +857,8 @@ export function UsersPage() {
                               <td className="px-4 py-2.5">
                                 <StatusBadge status={referred?.status ?? 'active'} />
                               </td>
-                              <td className="px-4 py-2.5 text-right font-mono text-slate-200">
-                                <p>{formatUsd(refItem.total_commission_earned ?? 0)}</p>
+                              <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-200">
+                                <p>{formatMicroUsd(refItem.total_commission_earned ?? 0, 8)}</p>
                                 <p className="text-[11px] text-amber-300/90">
                                   {formatCoins(usdToCoins(refItem.total_commission_earned ?? 0))}
                                 </p>

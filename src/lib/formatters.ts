@@ -32,15 +32,25 @@ export function unwrapAdminApiResponse<T>(envelope: ApiEnvelope<T>, httpStatus =
   throw new StructuredApiError(errMessage, errCode, httpStatus, ts);
 }
 
-export function formatUsd(value: number | string | null | undefined): string {
+export function formatUsd(
+  value: number | string | null | undefined,
+  maxDecimals = 6,
+): string {
   const numeric = typeof value === 'string' ? Number.parseFloat(value) : Number(value ?? 0);
   const safe = Number.isFinite(numeric) ? numeric : 0;
   return new Intl.NumberFormat('en-US', {
     style: 'currency',
     currency: 'USD',
     minimumFractionDigits: 2,
-    maximumFractionDigits: 4,
+    maximumFractionDigits: Math.max(2, Math.min(8, maxDecimals)),
   }).format(safe);
+}
+
+export function formatMicroUsd(
+  value: number | string | null | undefined,
+  maxDecimals = 8,
+): string {
+  return formatUsd(value, maxDecimals);
 }
 
 export const COINS_PER_USD = 1000;
@@ -72,8 +82,142 @@ export type DisplayCurrencyUnit = 'usd' | 'coins';
 export function formatAmountByUnit(
   usd: number | string | null | undefined,
   unit: DisplayCurrencyUnit,
+  maxDecimals = 6,
 ): string {
-  return unit === 'coins' ? formatUsdAsCoins(usd) : formatUsd(usd);
+  return unit === 'coins' ? formatUsdAsCoins(usd) : formatUsd(usd, maxDecimals);
+}
+
+const LEDGER_ENTRY_LABELS: Record<string, string> = {
+  deposit: 'Crypto Deposit',
+  campaign_reserve: 'Campaign Escrow Reserve',
+  campaign_payout: 'Worker Task Payout',
+  campaign_refund: 'Campaign Escrow Refund',
+  fee_charge: 'Upfront Platform Fee',
+  fee_refund: 'Platform Fee Refund',
+  admin_credit: 'Admin Manual Credit',
+  admin_debit: 'Admin Manual Debit',
+  admin_adjustment: 'Admin Adjustment',
+};
+
+export function formatLedgerEntryLabel(entryType: string | null | undefined): string {
+  if (!entryType) return '—';
+  const key = entryType.trim().toLowerCase();
+  if (LEDGER_ENTRY_LABELS[key]) return LEDGER_ENTRY_LABELS[key];
+  return key
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+export interface AdvertiserBillingValidationResult {
+  valid: boolean;
+  code?: 'MIN_SLOTS_VIOLATION' | 'MIN_REWARD_VIOLATION' | 'INVALID_ADVERTISER_CONFIG';
+  error?: string;
+}
+
+export function validateAdvertiserBillingConfig(
+  config: Record<string, unknown>,
+): AdvertiserBillingValidationResult {
+  const minSlots = Number(config.min_task_slots);
+  const maxSlots = Number(config.max_task_slots);
+  const minReward = Number(config.min_task_reward_usd);
+  const maxReward = Number(config.max_task_reward_usd);
+  const feePct = Number(config.platform_fee_percent);
+  const refPct =
+    config.advertiser_referral_commission_percent !== undefined
+      ? Number(config.advertiser_referral_commission_percent)
+      : 10;
+  const slaHours =
+    config.sla_auto_approve_hours !== undefined ? Number(config.sla_auto_approve_hours) : 72;
+
+  if (!Number.isFinite(minSlots) || minSlots < 10 || !Number.isInteger(minSlots)) {
+    return {
+      valid: false,
+      code: 'MIN_SLOTS_VIOLATION',
+      error: 'Minimum Task Slots must be an integer of at least 10 (MIN_SLOTS_VIOLATION).',
+    };
+  }
+  if (!Number.isFinite(maxSlots) || maxSlots < minSlots || maxSlots > 100000) {
+    return {
+      valid: false,
+      code: 'INVALID_ADVERTISER_CONFIG',
+      error: `Max Task Slots must be between ${minSlots} and 100,000.`,
+    };
+  }
+  if (!Number.isFinite(minReward) || minReward < 0.05) {
+    return {
+      valid: false,
+      code: 'MIN_REWARD_VIOLATION',
+      error: 'Minimum Reward per Task must be at least $0.05 USD (MIN_REWARD_VIOLATION).',
+    };
+  }
+  if (!Number.isFinite(maxReward) || maxReward < minReward || maxReward > 500) {
+    return {
+      valid: false,
+      code: 'INVALID_ADVERTISER_CONFIG',
+      error: `Max Task Reward must be between $${minReward.toFixed(2)} and $500.00.`,
+    };
+  }
+  if (!Number.isFinite(feePct) || feePct < 0 || feePct > 50) {
+    return {
+      valid: false,
+      code: 'INVALID_ADVERTISER_CONFIG',
+      error: 'Platform Fee (%) must be between 0% and 50%.',
+    };
+  }
+  if (!Number.isFinite(refPct) || refPct < 0 || refPct > 50) {
+    return {
+      valid: false,
+      code: 'INVALID_ADVERTISER_CONFIG',
+      error: 'Advertiser Referral Commission (%) must be between 0% and 50%.',
+    };
+  }
+  if (!Number.isFinite(slaHours) || slaHours < 24 || slaHours > 336) {
+    return {
+      valid: false,
+      code: 'INVALID_ADVERTISER_CONFIG',
+      error: 'Auto-Approve SLA (Hours) must be between 24 and 336 hours.',
+    };
+  }
+
+  return { valid: true };
+}
+
+export interface CampaignUnitEconomicsPreview {
+  workerPoolUsd: number;
+  platformFeeUsd: number;
+  advertiserTotalUsd: number;
+  referralCommissionUsd: number;
+  payvoraNetRevenueUsd: number;
+}
+
+export function calculateCampaignUnitEconomicsPreview(params: {
+  slots: number;
+  rewardPerTaskUsd: number;
+  platformFeePercent: number;
+  referralCommissionPercent: number;
+}): CampaignUnitEconomicsPreview {
+  const safeSlots = Math.max(0, Number.isFinite(params.slots) ? params.slots : 0);
+  const safeReward = Math.max(0, Number.isFinite(params.rewardPerTaskUsd) ? params.rewardPerTaskUsd : 0);
+  const safeFeePct = Math.max(0, Number.isFinite(params.platformFeePercent) ? params.platformFeePercent : 0);
+  const safeRefPct = Math.max(
+    0,
+    Number.isFinite(params.referralCommissionPercent) ? params.referralCommissionPercent : 0,
+  );
+
+  const round8 = (n: number) => Number(n.toFixed(8));
+  const workerPoolUsd = round8(safeSlots * safeReward);
+  const platformFeeUsd = round8(workerPoolUsd * (safeFeePct / 100));
+  const advertiserTotalUsd = round8(workerPoolUsd + platformFeeUsd);
+  const referralCommissionUsd = round8(platformFeeUsd * (safeRefPct / 100));
+  const payvoraNetRevenueUsd = round8(platformFeeUsd - referralCommissionUsd);
+
+  return {
+    workerPoolUsd,
+    platformFeeUsd,
+    advertiserTotalUsd,
+    referralCommissionUsd,
+    payvoraNetRevenueUsd,
+  };
 }
 
 export function getFraudFlagCount(flags: unknown): number {

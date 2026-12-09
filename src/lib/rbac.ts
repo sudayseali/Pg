@@ -131,7 +131,8 @@ export type AdvertiserTabId =
   | 'campaigns'
   | 'deposits'
   | 'submissions'
-  | 'webhooks';
+  | 'webhooks'
+  | 'referrals';
 
 export function getVisibleAdvertiserTabs(
   role: AdminRole | undefined | null,
@@ -142,6 +143,7 @@ export function getVisibleAdvertiserTabs(
   if (hasPermission(role, 'view_transactions')) tabs.push('deposits');
   if (hasPermission(role, 'review_submissions')) tabs.push('submissions');
   if (hasPermission(role, 'view_audit_logs')) tabs.push('webhooks');
+  if (hasPermission(role, 'view_transactions')) tabs.push('referrals');
   return tabs;
 }
 
