@@ -925,9 +925,11 @@ export interface PaymentWebhookLog {
 export interface FraudClusterUser {
   id: string;
   username?: string | null;
+  first_name?: string | null;
   telegram_id?: string | number | null;
   status?: string | null;
   wallet_balance?: number | null;
+  last_country_code?: string | null;
 }
 
 export interface SharedWalletCluster {
@@ -935,6 +937,69 @@ export interface SharedWalletCluster {
   user_count: number;
   total_amount_usd: number;
   users: FraudClusterUser[];
+}
+
+export interface SharedIpCluster {
+  ip_hash: string;
+  user_count: number;
+  last_seen_at: string;
+  users: FraudClusterUser[];
+}
+
+export type CollusionType =
+  | 'same_telegram_id'
+  | 'referrer_self_task'
+  | 'concentrated_activity'
+  | string;
+
+export interface AdvertiserWorkerCollusionRecord {
+  advertiser_id: string;
+  advertiser_telegram_id?: string | number | null;
+  advertiser_username?: string | null;
+  worker_id: string;
+  worker_telegram_id?: string | number | null;
+  worker_username?: string | null;
+  worker_status?: string | null;
+  collusion_type: CollusionType;
+  submission_count: number;
+  total_earned_usd: number;
+}
+
+export interface HighRejectionAdvertiser {
+  advertiser_id: string;
+  telegram_id?: string | number | null;
+  username?: string | null;
+  first_name?: string | null;
+  status?: string | null;
+  fraud_flags: number;
+  total_reviewed: number;
+  rejected_count: number;
+  rejection_rate_percent: number;
+}
+
+export interface SuspiciousWorkerRecord {
+  user_id: string;
+  telegram_id?: string | number | null;
+  username?: string | null;
+  first_name?: string | null;
+  status?: string | null;
+  wallet_balance?: number | null;
+  rejected_total: number;
+  submitted_24h: number;
+  vpn_blocks_7d: number;
+}
+
+export interface SuspiciousWorkUrlRecord {
+  task_id: string;
+  title: string;
+  source_type?: string | null;
+  advertiser_id?: string | null;
+  target_url: string;
+  reward: number;
+  reward_coins?: number | null;
+  status: string;
+  risk_reason: 'raw_ip_url' | 'url_shortener' | string;
+  created_at: string;
 }
 
 export interface ReusedProofCluster {
@@ -955,6 +1020,11 @@ export interface FlaggedIpCacheEntry {
 
 export interface FraudRadarResponse {
   sharedWallets: SharedWalletCluster[];
+  sharedIpUsers?: SharedIpCluster[];
+  advertiserWorkerCollusion?: AdvertiserWorkerCollusionRecord[];
+  highRejectionAdvertisers?: HighRejectionAdvertiser[];
+  suspiciousWorkers?: SuspiciousWorkerRecord[];
+  suspiciousWorkUrls?: SuspiciousWorkUrlRecord[];
   reusedProofs: ReusedProofCluster[];
   flaggedAdvertisers: AdvertiserRecord[];
   flaggedIpCache: FlaggedIpCacheEntry[];
@@ -965,8 +1035,77 @@ export interface SuspendFraudClusterResponse {
   message?: string;
 }
 
+export interface CascadeFreezeAdvertiserResponse {
+  advertiser?: AdvertiserRecord;
+  pausedCampaignsCount?: number;
+  suspendedCampaignsCount?: number;
+  message?: string;
+}
+
 export interface ClearIpRiskCacheResponse {
   deletedCount?: number;
+  message?: string;
+}
+
+export interface ExportAdminReportResponse {
+  reportType?: string;
+  generatedAt?: string;
+  csv?: string;
+  data?: unknown;
+  summary?: unknown;
+  [key: string]: unknown;
+}
+
+// ==========================================
+// Entity Traceability & Admin Notes Types
+// ==========================================
+
+export type EntityTargetType = 'user' | 'advertiser' | 'campaign' | 'task';
+
+export type EntityTimelineSource =
+  | 'audit'
+  | 'transaction'
+  | 'withdrawal'
+  | 'submission'
+  | 'ledger'
+  | 'deposit'
+  | 'campaign'
+  | 'review'
+  | 'admin_note';
+
+export interface EntityTimelineEvent {
+  source: EntityTimelineSource | string;
+  event: string;
+  meta: Record<string, unknown> | null;
+  ip: string | null;
+  created_at: string;
+}
+
+export interface EntityTimelineResponse {
+  targetType: EntityTargetType | string;
+  targetId: string;
+  events: EntityTimelineEvent[];
+}
+
+export interface AdminNoteRecord {
+  id: string;
+  target_type?: EntityTargetType | string;
+  target_id?: string;
+  note: string;
+  severity?: string | null;
+  is_strike?: boolean | null;
+  admin_id?: string | null;
+  admin_email?: string | null;
+  admin_name?: string | null;
+  created_at: string;
+}
+
+export interface AdminNotesResponse {
+  notes: AdminNoteRecord[];
+}
+
+export interface AddAdminNoteResponse {
+  note?: AdminNoteRecord;
   message?: string;
 }
 

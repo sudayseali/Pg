@@ -32,6 +32,16 @@ export function unwrapAdminApiResponse<T>(envelope: ApiEnvelope<T>, httpStatus =
   throw new StructuredApiError(errMessage, errCode, httpStatus, ts);
 }
 
+export function getErrorMessage(err: unknown, fallback = 'Unexpected error occurred.'): string {
+  if (err instanceof Error && err.message) {
+    return err.message;
+  }
+  if (typeof err === 'string' && err.trim()) {
+    return err;
+  }
+  return fallback;
+}
+
 export function formatUsd(
   value: number | string | null | undefined,
   maxDecimals = 6,

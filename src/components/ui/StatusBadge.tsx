@@ -56,6 +56,14 @@ const STATUS_MAP: Record<string, { label: string; tone: Tone; icon: typeof Check
   healthy: { label: 'Configured', tone: 'emerald', icon: CheckCircle2 },
   degraded: { label: 'Warning', tone: 'amber', icon: AlertTriangle },
   unconfigured: { label: 'Missing Config', tone: 'red', icon: XCircle },
+  same_telegram_id: { label: 'Same Telegram ID', tone: 'red', icon: ShieldAlert },
+  referrer_self_task: { label: 'Referrer Self-Task', tone: 'amber', icon: AlertTriangle },
+  concentrated_activity: { label: 'Concentrated Activity', tone: 'amber', icon: AlertTriangle },
+  raw_ip_url: { label: 'Raw IP URL', tone: 'red', icon: ShieldAlert },
+  url_shortener: { label: 'URL Shortener', tone: 'amber', icon: AlertTriangle },
+  strike: { label: 'Strike', tone: 'red', icon: ShieldAlert },
+  warning: { label: 'Warning', tone: 'amber', icon: AlertTriangle },
+  info: { label: 'Info', tone: 'blue', icon: Clock },
 };
 
 const TONE_CLASSES: Record<Tone, string> = {

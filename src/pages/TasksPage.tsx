@@ -6,6 +6,7 @@ import {
   Check,
   CheckCircle2,
   ExternalLink,
+  Eye,
   Image as ImageIcon,
   Lock,
   Pause,
@@ -45,6 +46,8 @@ import { StatusBadge } from '../components/ui/StatusBadge';
 import { Pagination } from '../components/ui/Pagination';
 import { Modal } from '../components/ui/Modal';
 import { TableSkeleton } from '../components/ui/Skeletons';
+import { EntityTimelinePanel } from '../components/traceability/EntityTimelinePanel';
+import { AdminNotesPanel } from '../components/traceability/AdminNotesPanel';
 import type { MicroTask, TaskSubmission, TaskVerificationType } from '../types/admin';
 
 const DEFAULT_MANUAL_PROOF_INSTRUCTIONS = 'Upload a screenshot showing task completion';
@@ -76,10 +79,15 @@ export function TasksPage() {
 
   const canManageTasks = hasPermission(admin?.role, 'manage_tasks');
   const canReviewSubmissions = hasPermission(admin?.role, 'review_submissions');
+  const canViewAuditLogs = hasPermission(admin?.role, 'view_audit_logs');
 
   const [subTab, setSubTab] = useState<TasksSubTab>(
     canReviewSubmissions ? 'submissions' : 'tasks',
   );
+
+  // Task traceability modal
+  const [detailTask, setDetailTask] = useState<MicroTask | null>(null);
+  const [taskDetailTab, setTaskDetailTab] = useState<'overview' | 'timeline' | 'notes'>('overview');
 
   // Tasks state
   const [tasks, setTasks] = useState<MicroTask[]>([]);
@@ -894,6 +902,19 @@ export function TasksPage() {
                         </td>
                         <td className="px-5 py-3.5 text-right">
                           <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDetailTask(task);
+                                setTaskDetailTab('overview');
+                              }}
+                              title="Inspect timeline and admin notes"
+                              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-[#060913] px-2 py-1 text-xs font-medium text-slate-200 hover:border-blue-500/50 hover:text-sky-300"
+                            >
+                              <Eye className="h-3 w-3" />
+                              <span>Inspect</span>
+                            </button>
+
                             <button
                               type="button"
                               onClick={() => openEditTaskModal(task)}
@@ -1939,6 +1960,137 @@ export function TasksPage() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Task Traceability & Admin Notes Modal */}
+      <Modal
+        open={Boolean(detailTask)}
+        title={detailTask?.title || 'Task Details & Traceability'}
+        subtitle={detailTask ? `Task ID: ${detailTask.id}` : undefined}
+        onClose={() => setDetailTask(null)}
+        maxWidthClass="max-w-4xl"
+      >
+        {detailTask ? (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-[#060913] p-1">
+              {(
+                [
+                  { id: 'overview', label: 'Task Overview' },
+                  ...(canViewAuditLogs ? [{ id: 'timeline' as const, label: 'Timeline' }] : []),
+                  { id: 'notes', label: 'Admin Notes' },
+                ] as { id: 'overview' | 'timeline' | 'notes'; label: string }[]
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTaskDetailTab(t.id)}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                    taskDetailTab === t.id
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {taskDetailTab === 'overview' ? (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="rounded-lg border border-slate-800 bg-[#060913] p-3.5">
+                    <p className="text-[11px] text-slate-400">Worker Reward</p>
+                    <p className="mt-1 font-mono text-lg font-bold text-emerald-400">
+                      {formatCoins(getTaskRewardCoins(detailTask))}
+                    </p>
+                    <p className="mt-0.5 font-mono text-xs text-slate-400">
+                      {formatUsd(detailTask.reward)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-[#060913] p-3.5">
+                    <p className="text-[11px] text-slate-400">Slot Completions</p>
+                    <p className="mt-1 font-mono text-lg font-bold text-slate-100">
+                      {formatNumber(getTaskCompletedCount(detailTask))} /{' '}
+                      {formatNumber(detailTask.max_completions)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-[#060913] p-3.5">
+                    <p className="text-[11px] text-slate-400">Status & Source</p>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                      <StatusBadge status={detailTask.status} />
+                      <span className="font-mono text-xs text-slate-300">
+                        {detailTask.source_type || 'platform'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-800 bg-[#060913] p-4 text-xs sm:grid-cols-2">
+                  <div>
+                    <span className="text-slate-400">Category: </span>
+                    <span className="text-slate-200">{normalizeTaskCategory(detailTask.category)}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Verification: </span>
+                    <span className="font-mono text-slate-200">
+                      {detailTask.verification_type || 'manual_screenshot'}
+                    </span>
+                  </div>
+                  {detailTask.verification_chat_id ? (
+                    <div>
+                      <span className="text-slate-400">Telegram Chat ID: </span>
+                      <span className="font-mono text-slate-200">
+                        {detailTask.verification_chat_id}
+                      </span>
+                    </div>
+                  ) : null}
+                  <div>
+                    <span className="text-slate-400">Allowed Countries: </span>
+                    <span className="font-mono text-slate-200">
+                      {formatAllowedCountriesForInput(detailTask.allowed_countries)}
+                    </span>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <span className="text-slate-400">Target URL: </span>
+                    {isSafeHttpUrl(detailTask.target_url) ? (
+                      <a
+                        href={detailTask.target_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-mono text-sky-300 hover:underline break-all"
+                      >
+                        <span>{detailTask.target_url}</span>
+                        <ExternalLink className="h-3 w-3 shrink-0" />
+                      </a>
+                    ) : (
+                      <span className="font-mono text-slate-300">{detailTask.target_url}</span>
+                    )}
+                  </div>
+                  <div className="sm:col-span-2">
+                    <p className="text-slate-400">Description</p>
+                    <p className="mt-1 whitespace-pre-wrap text-slate-200">
+                      {detailTask.description || '—'}
+                    </p>
+                  </div>
+                  {detailTask.proof_instructions ? (
+                    <div className="sm:col-span-2">
+                      <p className="text-slate-400">Proof Instructions</p>
+                      <p className="mt-1 text-slate-200">{detailTask.proof_instructions}</p>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
+            {taskDetailTab === 'timeline' && canViewAuditLogs ? (
+              <EntityTimelinePanel targetType="task" targetId={detailTask.id} />
+            ) : null}
+
+            {taskDetailTab === 'notes' ? (
+              <AdminNotesPanel targetType="task" targetId={detailTask.id} />
+            ) : null}
+          </div>
+        ) : null}
       </Modal>
     </div>
   );

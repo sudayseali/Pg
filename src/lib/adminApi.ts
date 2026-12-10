@@ -1,6 +1,8 @@
 import { SUPABASE_ANON_KEY, SUPABASE_URL, supabase } from './supabase';
 import { StructuredApiError, unwrapAdminApiResponse } from './formatters';
 import type {
+  AddAdminNoteResponse,
+  AdminNotesResponse,
   AdminTeamMember,
   AdvertiserAnalytics,
   AdvertiserCampaignRecord,
@@ -17,8 +19,12 @@ import type {
   ApiEnvelope,
   AppSettingItem,
   BroadcastTarget,
+  CascadeFreezeAdvertiserResponse,
   ClearIpRiskCacheResponse,
   DepositInvoice,
+  EntityTargetType,
+  EntityTimelineResponse,
+  ExportAdminReportResponse,
   FraudRadarResponse,
   GetAdminDataResponse,
   MicroTask,
@@ -505,10 +511,34 @@ export const adminApi = {
   suspendFraudCluster: (params: { userIds: string[]; reason: string }) =>
     callAdminApi<SuspendFraudClusterResponse>('suspend_fraud_cluster', params),
 
+  cascadeFreezeAdvertiser: (params: { advertiserId: string; reason: string }) =>
+    callAdminApi<CascadeFreezeAdvertiserResponse>('cascade_freeze_advertiser', params),
+
   clearIpRiskCache: (params?: { ipHash?: string; clearExpiredOnly?: boolean }) =>
     callAdminApi<ClearIpRiskCacheResponse>('clear_ip_risk_cache', params ?? {}),
 
-  // K. Admin Broadcasts & System Health
+  exportAdminReport: (params: { reportType: string; format?: 'json' | 'csv' }) =>
+    callAdminApi<ExportAdminReportResponse>('export_admin_report', params),
+
+  // K. Entity Traceability & Internal Admin Notes
+  getEntityTimeline: (params: {
+    targetType: EntityTargetType;
+    targetId: string;
+    limit?: number;
+  }) => callAdminApi<EntityTimelineResponse>('get_entity_timeline', params),
+
+  getAdminNotes: (params: { targetType: EntityTargetType; targetId: string }) =>
+    callAdminApi<AdminNotesResponse>('get_admin_notes', params),
+
+  addAdminNote: (params: {
+    targetType: EntityTargetType;
+    targetId: string;
+    note: string;
+    severity?: 'info' | 'warning' | 'strike';
+    isStrike?: boolean;
+  }) => callAdminApi<AddAdminNoteResponse>('add_admin_note', params),
+
+  // L. Admin Broadcasts & System Health
   sendAdminBroadcast: (params: {
     target: BroadcastTarget;
     userId?: string;

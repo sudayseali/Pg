@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Bot,
@@ -49,6 +50,8 @@ import {
 } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
 import { AdvertiserDepositGatewaysCard } from '../components/advertisers/AdvertiserDepositGatewaysCard';
+import { EntityTimelinePanel } from '../components/traceability/EntityTimelinePanel';
+import { AdminNotesPanel } from '../components/traceability/AdminNotesPanel';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { Pagination } from '../components/ui/Pagination';
 import { Modal } from '../components/ui/Modal';
@@ -75,7 +78,11 @@ type AdvertiserDetailTab =
   | 'invoices'
   | 'campaigns'
   | 'referrals'
-  | 'notifications';
+  | 'notifications'
+  | 'timeline'
+  | 'notes';
+
+type CampaignDetailTab = 'overview' | 'timeline' | 'notes';
 
 const TAB_LABELS: Record<AdvertiserTabId, string> = {
   advertisers: 'Advertisers',
@@ -89,11 +96,14 @@ const TAB_LABELS: Record<AdvertiserTabId, string> = {
 export function AdvertisersPage() {
   const { admin } = useAuth();
   const { pushToast } = useToast();
+  const [searchParams] = useSearchParams();
+  const initialQuery = searchParams.get('q') ?? '';
 
   const canAccessPage = canAccessRoute(admin?.role, '/advertisers');
   const canViewDashboard = hasPermission(admin?.role, 'view_dashboard');
   const canManageSettings = hasPermission(admin?.role, 'manage_settings');
   const canManageBalances = hasPermission(admin?.role, 'manage_balances');
+  const canViewAuditLogs = hasPermission(admin?.role, 'view_audit_logs');
   const visibleTabs = useMemo(() => getVisibleAdvertiserTabs(admin?.role), [admin?.role]);
   const canAdvTab = visibleTabs.includes('advertisers');
   const canCampTab = visibleTabs.includes('campaigns');
@@ -103,7 +113,9 @@ export function AdvertisersPage() {
   const canRefTab = visibleTabs.includes('referrals');
   const defaultTab: AdvertiserTabId = visibleTabs[0] ?? 'advertisers';
 
-  const [activeTab, setActiveTab] = useState<AdvertiserTabId>(defaultTab);
+  const [activeTab, setActiveTab] = useState<AdvertiserTabId>(
+    initialQuery && canAdvTab ? 'advertisers' : defaultTab,
+  );
 
   useEffect(() => {
     if (visibleTabs.length > 0 && !visibleTabs.includes(activeTab)) {
@@ -116,14 +128,24 @@ export function AdvertisersPage() {
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
 
   // 1. Advertisers list
-  const [advSearchInput, setAdvSearchInput] = useState('');
-  const [advSearch, setAdvSearch] = useState('');
+  const [advSearchInput, setAdvSearchInput] = useState(initialQuery);
+  const [advSearch, setAdvSearch] = useState(initialQuery);
   const [advStatusFilter, setAdvStatusFilter] = useState<'all' | AdvertiserStatus>('all');
   const [advPage, setAdvPage] = useState(1);
   const advLimit = 20;
   const [advertisers, setAdvertisers] = useState<AdvertiserRecord[]>([]);
   const [advTotal, setAdvTotal] = useState(0);
   const [advLoading, setAdvLoading] = useState(false);
+
+  useEffect(() => {
+    const qParam = searchParams.get('q') ?? '';
+    setAdvSearchInput(qParam);
+    setAdvSearch(qParam);
+    setAdvPage(1);
+    if (qParam && canAdvTab) {
+      setActiveTab('advertisers');
+    }
+  }, [searchParams, canAdvTab]);
 
   // Advertiser status modal
   const [advStatusTarget, setAdvStatusTarget] = useState<{
@@ -144,6 +166,8 @@ export function AdvertisersPage() {
   const [campStatusFilter, setCampStatusFilter] = useState<'all' | AdvertiserCampaignStatus>('all');
   const [campaigns, setCampaigns] = useState<AdvertiserCampaignRecord[]>([]);
   const [campLoading, setCampLoading] = useState(false);
+  const [detailCampaign, setDetailCampaign] = useState<AdvertiserCampaignRecord | null>(null);
+  const [campDetailTab, setCampDetailTab] = useState<CampaignDetailTab>('overview');
   const [campModerationTarget, setCampModerationTarget] = useState<{
     campaign: AdvertiserCampaignRecord;
     nextStatus: 'active' | 'paused' | 'cancelled' | 'suspended';
@@ -1354,6 +1378,17 @@ export function AdvertisersPage() {
                           </td>
                           <td className="px-5 py-3.5 text-right">
                             <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDetailCampaign(camp);
+                                  setCampDetailTab('overview');
+                                }}
+                                className="inline-flex items-center gap-1 rounded border border-blue-500/35 bg-blue-500/10 px-2 py-1 text-xs font-medium text-blue-300 hover:bg-blue-500/20"
+                              >
+                                <Eye className="h-3 w-3" />
+                                <span>Inspect</span>
+                              </button>
                               {canModerate ? (
                                 <>
                                   {camp.status === 'active' || camp.status === 'flagged' ? (
@@ -2405,6 +2440,8 @@ export function AdvertisersPage() {
                     id: 'notifications',
                     label: `Bot Alerts (${detailData.notifications?.length ?? 0})`,
                   },
+                  ...(canViewAuditLogs ? [{ id: 'timeline' as const, label: 'Timeline' }] : []),
+                  { id: 'notes', label: 'Admin Notes' },
                 ] as { id: AdvertiserDetailTab; label: string }[]
               ).map((t) => (
                 <button
@@ -2757,6 +2794,172 @@ export function AdvertisersPage() {
                   No bot notifications logged for this advertiser.
                 </p>
               )
+            ) : null}
+
+            {detailTab === 'timeline' && canViewAuditLogs ? (
+              <EntityTimelinePanel targetType="advertiser" targetId={profileAdv.id} />
+            ) : null}
+
+            {detailTab === 'notes' ? (
+              <AdminNotesPanel targetType="advertiser" targetId={profileAdv.id} />
+            ) : null}
+          </div>
+        ) : null}
+      </Modal>
+
+      {/* Campaign Details & Traceability Modal */}
+      <Modal
+        open={Boolean(detailCampaign)}
+        title={
+          detailCampaign?.title || detailCampaign?.task?.title || 'Campaign Details & Traceability'
+        }
+        subtitle={detailCampaign ? `Campaign ID: ${detailCampaign.id}` : undefined}
+        onClose={() => setDetailCampaign(null)}
+        maxWidthClass="max-w-4xl"
+      >
+        {detailCampaign ? (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-[#060913] p-1">
+              {(
+                [
+                  { id: 'overview', label: 'Campaign Overview' },
+                  ...(canViewAuditLogs ? [{ id: 'timeline' as const, label: 'Timeline' }] : []),
+                  { id: 'notes', label: 'Admin Notes' },
+                ] as { id: CampaignDetailTab; label: string }[]
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setCampDetailTab(t.id)}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                    campDetailTab === t.id
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {campDetailTab === 'overview' ? (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="rounded-lg border border-slate-800 bg-[#060913] p-3.5">
+                    <p className="text-[11px] text-slate-400">Reward / Slot</p>
+                    <p className="mt-1 font-mono text-base font-bold text-amber-300">
+                      {formatCoins(
+                        detailCampaign.reward_per_completion_coins ??
+                          detailCampaign.task?.reward_coins ??
+                          usdToCoins(
+                            detailCampaign.reward_per_worker ??
+                              detailCampaign.reward_per_completion_usd ??
+                              detailCampaign.task?.reward ??
+                              0,
+                          ),
+                      )}
+                    </p>
+                    <p className="mt-0.5 font-mono text-[11px] text-slate-400">
+                      {formatMicroUsd(
+                        detailCampaign.reward_per_worker ??
+                          detailCampaign.reward_per_completion_usd ??
+                          detailCampaign.task?.reward ??
+                          0,
+                        6,
+                      )}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-[#060913] p-3.5">
+                    <p className="text-[11px] text-slate-400">Gross Budget</p>
+                    <p className="mt-1 font-mono text-base font-bold text-slate-100">
+                      {formatMicroUsd(
+                        detailCampaign.gross_budget ?? detailCampaign.total_budget_usd ?? 0,
+                        6,
+                      )}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-[#060913] p-3.5">
+                    <p className="text-[11px] text-slate-400">Reserved Escrow</p>
+                    <p className="mt-1 font-mono text-base font-bold text-indigo-300">
+                      {formatMicroUsd(
+                        detailCampaign.reserved_remaining ?? detailCampaign.reserved_usd ?? 0,
+                        6,
+                      )}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-[#060913] p-3.5">
+                    <p className="text-[11px] text-slate-400">Platform Fee</p>
+                    <p className="mt-1 font-mono text-base font-bold text-sky-300">
+                      {formatMicroUsd(
+                        detailCampaign.platform_fee_amount ?? detailCampaign.platform_fee_usd ?? 0,
+                        8,
+                      )}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-800 bg-[#060913] p-4 text-xs sm:grid-cols-2">
+                  <div>
+                    <span className="text-slate-400">Status: </span>
+                    <StatusBadge status={detailCampaign.status} />
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Billing Model: </span>
+                    <StatusBadge status={detailCampaign.billing_model ?? 'upfront_fee'} />
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Advertiser: </span>
+                    <span className="font-mono text-slate-200">
+                      {detailCampaign.advertiser?.username
+                        ? `@${detailCampaign.advertiser.username}`
+                        : detailCampaign.advertiser_id}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Linked Task ID: </span>
+                    <span className="font-mono text-slate-200">
+                      {detailCampaign.task_id || detailCampaign.task?.id || '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Completions: </span>
+                    <span className="font-mono text-slate-200">
+                      {formatNumber(
+                        detailCampaign.current_completions ??
+                          detailCampaign.task?.current_completions ??
+                          0,
+                      )}{' '}
+                      /{' '}
+                      {formatNumber(
+                        detailCampaign.total_slots ??
+                          detailCampaign.max_completions ??
+                          detailCampaign.task?.max_completions ??
+                          0,
+                      )}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Created: </span>
+                    <span className="font-mono text-slate-200">
+                      {formatDateTime(detailCampaign.created_at)}
+                    </span>
+                  </div>
+                  {detailCampaign.flag_reason ? (
+                    <div className="sm:col-span-2">
+                      <span className="text-amber-300">Flag Reason: </span>
+                      <span className="text-slate-200">{detailCampaign.flag_reason}</span>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
+            {campDetailTab === 'timeline' && canViewAuditLogs ? (
+              <EntityTimelinePanel targetType="campaign" targetId={detailCampaign.id} />
+            ) : null}
+
+            {campDetailTab === 'notes' ? (
+              <AdminNotesPanel targetType="campaign" targetId={detailCampaign.id} />
             ) : null}
           </div>
         ) : null}

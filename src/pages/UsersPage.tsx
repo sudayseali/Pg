@@ -32,6 +32,8 @@ import { StatusBadge } from '../components/ui/StatusBadge';
 import { Pagination } from '../components/ui/Pagination';
 import { Modal } from '../components/ui/Modal';
 import { TableSkeleton } from '../components/ui/Skeletons';
+import { EntityTimelinePanel } from '../components/traceability/EntityTimelinePanel';
+import { AdminNotesPanel } from '../components/traceability/AdminNotesPanel';
 import type { AppUser, UserDetailsResponse } from '../types/admin';
 
 type UserStatusFilter = 'all' | 'active' | 'suspended';
@@ -41,7 +43,9 @@ type UserDetailTab =
   | 'withdrawals'
   | 'submissions'
   | 'offers'
-  | 'referrals';
+  | 'referrals'
+  | 'timeline'
+  | 'notes';
 
 export function UsersPage() {
   const { admin, refreshAdminData } = useAuth();
@@ -52,6 +56,7 @@ export function UsersPage() {
   const canManageUsers = hasPermission(admin?.role, 'manage_users');
   const canManageBalances = hasPermission(admin?.role, 'manage_balances');
   const canViewTransactions = hasPermission(admin?.role, 'view_transactions');
+  const canViewAuditLogs = hasPermission(admin?.role, 'view_audit_logs');
 
   const [searchInput, setSearchInput] = useState(initialQuery);
   const [searchQuery, setSearchQuery] = useState(initialQuery);
@@ -512,6 +517,8 @@ export function UsersPage() {
                     id: 'referrals',
                     label: `Referrals (${detailData.referralsCount ?? detailData.referrals?.length ?? 0})`,
                   },
+                  ...(canViewAuditLogs ? [{ id: 'timeline' as const, label: 'Timeline' }] : []),
+                  { id: 'notes', label: 'Admin Notes' },
                 ] as { id: UserDetailTab; label: string }[]
               ).map((t) => (
                 <button
@@ -878,6 +885,14 @@ export function UsersPage() {
                   </p>
                 )}
               </div>
+            ) : null}
+
+            {detailTab === 'timeline' && canViewAuditLogs ? (
+              <EntityTimelinePanel targetType="user" targetId={profileUser.id} />
+            ) : null}
+
+            {detailTab === 'notes' ? (
+              <AdminNotesPanel targetType="user" targetId={profileUser.id} />
             ) : null}
           </div>
         ) : null}
