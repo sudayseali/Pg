@@ -57,6 +57,7 @@ import type {
   SupportMessageStatus,
   SuspendFraudClusterResponse,
   SystemHealthResponse,
+  TaskVerificationType,
   UpdateAdvertiserDepositSettingsResponse,
   UserDetailsResponse,
   VerifyUserChannelStatusResponse,
@@ -263,8 +264,9 @@ export const adminApi = {
     targetUrl: string;
     jobLength?: number | string;
     proofInstructions?: string;
-    verificationType?: 'manual_screenshot' | 'auto_telegram_join';
+    verificationType?: TaskVerificationType;
     verificationChatId?: string;
+    cpaNetwork?: string;
     allowedCountries?: string[];
   }) => callAdminApi<{ task: MicroTask }>('create_task', params),
 
@@ -281,8 +283,9 @@ export const adminApi = {
     jobLength?: number | string;
     proofInstructions?: string;
     allowedCountries?: string[];
-    verificationType?: 'manual_screenshot' | 'auto_telegram_join';
+    verificationType?: TaskVerificationType;
     verificationChatId?: string | null;
+    cpaNetwork?: string | null;
     status?: 'active' | 'paused' | 'completed' | 'archived';
   }) => callAdminApi<{ task: MicroTask }>('update_task', params),
 

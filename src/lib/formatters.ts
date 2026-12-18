@@ -583,6 +583,20 @@ export function validateTelegramChatId(chatIdRaw: string): {
   };
 }
 
+export function normalizeCpaNetwork(raw?: string | null): string {
+  const trimmed = (raw ?? '').trim().toLowerCase();
+  return trimmed || 'cpa';
+}
+
+export function buildCpaPostbackTemplateUrl(
+  supabaseUrl: string,
+  cpaNetwork?: string | null,
+): string {
+  const base = supabaseUrl.trim().replace(/\/+$/, '') || 'https://<your-project>.supabase.co';
+  const network = normalizeCpaNetwork(cpaNetwork);
+  return `${base}/functions/v1/cpa_postback?secret=YOUR_CPA_SECRET&subid={subid}&tx_id={tx_id}&payout={payout}&network=${encodeURIComponent(network)}`;
+}
+
 export function parseJobLengthMinutes(raw: string | number | undefined): number | undefined {
   if (typeof raw === 'number') {
     return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : undefined;

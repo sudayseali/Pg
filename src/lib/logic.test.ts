@@ -8,6 +8,7 @@ import {
   ROLE_PERMISSION_MATRIX,
 } from './rbac';
 import {
+  buildCpaPostbackTemplateUrl,
   buildCsvContent,
   calculateCampaignUnitEconomicsPreview,
   coinsToUsd,
@@ -29,6 +30,7 @@ import {
   isImageUrl,
   isRejectedTelegramEmail,
   MAX_BATCH_REJECT_IDS,
+  normalizeCpaNetwork,
   normalizeGatewayHealth,
   normalizeTaskCategory,
   parseAllowedCountriesInput,
@@ -764,5 +766,17 @@ test('formatServerReportToCsv serializes rows and fraud intelligence sections wi
   assert.match(intelReport.csv, /reusedProofs/);
 });
 
+test('CPA postback helpers normalize cpaNetwork lowercase and build safe Partner Postback URL template', () => {
+  assert.equal(normalizeCpaNetwork('  MyLead  '), 'mylead');
+  assert.equal(normalizeCpaNetwork(''), 'cpa');
+  assert.equal(normalizeCpaNetwork(null), 'cpa');
 
-
+  assert.equal(
+    buildCpaPostbackTemplateUrl('https://abcxyz.supabase.co/', 'CPAGrip'),
+    'https://abcxyz.supabase.co/functions/v1/cpa_postback?secret=YOUR_CPA_SECRET&subid={subid}&tx_id={tx_id}&payout={payout}&network=cpagrip',
+  );
+  assert.equal(
+    buildCpaPostbackTemplateUrl('', undefined),
+    'https://<your-project>.supabase.co/functions/v1/cpa_postback?secret=YOUR_CPA_SECRET&subid={subid}&tx_id={tx_id}&payout={payout}&network=cpa',
+  );
+});

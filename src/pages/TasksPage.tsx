@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Eye,
   Image as ImageIcon,
+  Link2,
   Lock,
   Pause,
   Pencil,
@@ -21,8 +22,10 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { adminApi } from '../lib/adminApi';
+import { SUPABASE_URL } from '../lib/supabase';
 import { hasPermission } from '../lib/rbac';
 import {
+  buildCpaPostbackTemplateUrl,
   coinsToUsd,
   formatCoins,
   formatDateTime,
@@ -34,6 +37,7 @@ import {
   isImageUrl,
   isSafeHttpUrl,
   MAX_BATCH_REJECT_IDS,
+  normalizeCpaNetwork,
   normalizeTaskCategory,
   parseAllowedCountriesInput,
   parseAutoTelegramProof,
@@ -44,6 +48,7 @@ import {
   validateTelegramChatId,
 } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
+import { CopyButton } from '../components/ui/CopyButton';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { Pagination } from '../components/ui/Pagination';
 import { Modal } from '../components/ui/Modal';
@@ -55,6 +60,8 @@ import type { MicroTask, TaskSubmission, TaskVerificationType } from '../types/a
 const DEFAULT_MANUAL_PROOF_INSTRUCTIONS = 'Upload a screenshot showing task completion';
 const DEFAULT_AUTO_PROOF_INSTRUCTIONS =
   'Join the Telegram channel/group and tap Verify in Payvora for instant approval.';
+const DEFAULT_CPA_PROOF_INSTRUCTIONS =
+  'Complete the partner offer via the tracking link for instant automatic S2S credit.';
 
 type TasksSubTab = 'tasks' | 'submissions';
 type SubmissionFilter = 'pending' | 'approved' | 'rejected' | 'all';
@@ -115,6 +122,7 @@ export function TasksPage() {
     proofInstructions: string;
     verificationType: TaskVerificationType;
     verificationChatId: string;
+    cpaNetwork: string;
     allowedCountries: string;
   }>({
     title: '',
@@ -127,10 +135,12 @@ export function TasksPage() {
     proofInstructions: DEFAULT_MANUAL_PROOF_INSTRUCTIONS,
     verificationType: 'manual_screenshot',
     verificationChatId: '',
+    cpaNetwork: 'cpa',
     allowedCountries: 'International',
   });
   const [showAutoProofField, setShowAutoProofField] = useState(false);
   const [chatIdError, setChatIdError] = useState<string | null>(null);
+  const [targetUrlError, setTargetUrlError] = useState<string | null>(null);
   const [countriesError, setCountriesError] = useState<string | null>(null);
 
   // Edit Task state
@@ -147,6 +157,7 @@ export function TasksPage() {
     proofInstructions: string;
     verificationType: TaskVerificationType;
     verificationChatId: string;
+    cpaNetwork: string;
     allowedCountries: string;
     status: 'active' | 'paused' | 'completed' | 'archived';
   }>({
@@ -160,10 +171,12 @@ export function TasksPage() {
     proofInstructions: DEFAULT_MANUAL_PROOF_INSTRUCTIONS,
     verificationType: 'manual_screenshot',
     verificationChatId: '',
+    cpaNetwork: 'cpa',
     allowedCountries: 'International',
     status: 'active',
   });
   const [editChatIdError, setEditChatIdError] = useState<string | null>(null);
+  const [editTargetUrlError, setEditTargetUrlError] = useState<string | null>(null);
   const [editCountriesError, setEditCountriesError] = useState<string | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<MicroTask | null>(null);
@@ -387,24 +400,34 @@ export function TasksPage() {
 
   function handleVerificationTypeChange(nextType: TaskVerificationType) {
     setChatIdError(null);
+    setTargetUrlError(null);
     setTaskForm((prev) => {
+      const trimmedProof = prev.proofInstructions.trim();
+      const isDefaultProof =
+        !trimmedProof ||
+        trimmedProof === DEFAULT_MANUAL_PROOF_INSTRUCTIONS ||
+        trimmedProof === DEFAULT_AUTO_PROOF_INSTRUCTIONS ||
+        trimmedProof === DEFAULT_CPA_PROOF_INSTRUCTIONS;
+
       let nextInstructions = prev.proofInstructions;
-      if (
-        nextType === 'auto_telegram_join' &&
-        (!prev.proofInstructions.trim() ||
-          prev.proofInstructions.trim() === DEFAULT_MANUAL_PROOF_INSTRUCTIONS)
-      ) {
-        nextInstructions = DEFAULT_AUTO_PROOF_INSTRUCTIONS;
-      } else if (
-        nextType === 'manual_screenshot' &&
-        (!prev.proofInstructions.trim() ||
-          prev.proofInstructions.trim() === DEFAULT_AUTO_PROOF_INSTRUCTIONS)
-      ) {
-        nextInstructions = DEFAULT_MANUAL_PROOF_INSTRUCTIONS;
+      if (isDefaultProof) {
+        if (nextType === 'auto_telegram_join') {
+          nextInstructions = DEFAULT_AUTO_PROOF_INSTRUCTIONS;
+        } else if (nextType === 'auto_cpa_postback') {
+          nextInstructions = DEFAULT_CPA_PROOF_INSTRUCTIONS;
+        } else {
+          nextInstructions = DEFAULT_MANUAL_PROOF_INSTRUCTIONS;
+        }
       }
+
+      const nextCategory =
+        nextType === 'auto_cpa_postback' && prev.category === 'Social' ? 'Apps' : prev.category;
+
       return {
         ...prev,
         verificationType: nextType,
+        category: nextCategory,
+        cpaNetwork: prev.cpaNetwork.trim() || 'cpa',
         proofInstructions: nextInstructions,
       };
     });
@@ -414,6 +437,7 @@ export function TasksPage() {
     e.preventDefault();
     if (creating) return;
     setChatIdError(null);
+    setTargetUrlError(null);
     setCountriesError(null);
 
     const rewardCoinsNum = Number(taskForm.reward.trim());
@@ -445,6 +469,17 @@ export function TasksPage() {
       return;
     }
 
+    if (taskForm.verificationType === 'auto_cpa_postback' && !isSafeHttpUrl(taskForm.targetUrl)) {
+      const msg = 'Enter a valid http:// or https:// tracking URL for CPA postback offers.';
+      setTargetUrlError(msg);
+      pushToast({
+        variant: 'error',
+        title: 'Invalid CPA Target URL',
+        description: msg,
+      });
+      return;
+    }
+
     const countriesCheck = parseAllowedCountriesInput(taskForm.allowedCountries);
     if (!countriesCheck.valid) {
       setCountriesError(countriesCheck.error ?? 'Invalid allowed countries format.');
@@ -462,6 +497,10 @@ export function TasksPage() {
     }
 
     const parsedMinutes = parseJobLengthMinutes(taskForm.jobLength);
+    const normalizedCpaNetwork =
+      taskForm.verificationType === 'auto_cpa_postback'
+        ? normalizeCpaNetwork(taskForm.cpaNetwork)
+        : undefined;
 
     setCreating(true);
     try {
@@ -477,6 +516,7 @@ export function TasksPage() {
         proofInstructions: taskForm.proofInstructions.trim() || undefined,
         verificationType: taskForm.verificationType,
         verificationChatId: normalizedChatId,
+        ...(normalizedCpaNetwork ? { cpaNetwork: normalizedCpaNetwork } : {}),
         allowedCountries: countriesCheck.countries,
       });
       pushToast({
@@ -487,6 +527,7 @@ export function TasksPage() {
       setCreateOpen(false);
       setShowAutoProofField(false);
       setChatIdError(null);
+      setTargetUrlError(null);
       setCountriesError(null);
       setTaskForm({
         title: '',
@@ -499,6 +540,7 @@ export function TasksPage() {
         proofInstructions: DEFAULT_MANUAL_PROOF_INSTRUCTIONS,
         verificationType: 'manual_screenshot',
         verificationChatId: '',
+        cpaNetwork: 'cpa',
         allowedCountries: 'International',
       });
       await Promise.all([loadTasks(), refreshAdminData()]);
@@ -569,6 +611,7 @@ export function TasksPage() {
 
   function openEditTaskModal(task: MicroTask) {
     setEditChatIdError(null);
+    setEditTargetUrlError(null);
     setEditCountriesError(null);
     setEditTarget(task);
     setEditForm({
@@ -586,9 +629,12 @@ export function TasksPage() {
         task.proof_instructions ??
         (task.verification_type === 'auto_telegram_join'
           ? DEFAULT_AUTO_PROOF_INSTRUCTIONS
-          : DEFAULT_MANUAL_PROOF_INSTRUCTIONS),
+          : task.verification_type === 'auto_cpa_postback'
+            ? DEFAULT_CPA_PROOF_INSTRUCTIONS
+            : DEFAULT_MANUAL_PROOF_INSTRUCTIONS),
       verificationType: task.verification_type ?? 'manual_screenshot',
       verificationChatId: task.verification_chat_id ?? '',
+      cpaNetwork: normalizeCpaNetwork(task.cpa_network),
       allowedCountries: formatAllowedCountriesForInput(task.allowed_countries),
       status: task.status ?? 'active',
     });
@@ -598,6 +644,7 @@ export function TasksPage() {
     e.preventDefault();
     if (!editTarget || editing) return;
     setEditChatIdError(null);
+    setEditTargetUrlError(null);
     setEditCountriesError(null);
 
     const isEscrowLocked = isAdvertiserTask(editTarget);
@@ -634,6 +681,21 @@ export function TasksPage() {
       return;
     }
 
+    if (
+      !isEscrowLocked &&
+      editForm.verificationType === 'auto_cpa_postback' &&
+      !isSafeHttpUrl(editForm.targetUrl)
+    ) {
+      const msg = 'Enter a valid http:// or https:// tracking URL for CPA postback offers.';
+      setEditTargetUrlError(msg);
+      pushToast({
+        variant: 'error',
+        title: 'Invalid CPA Target URL',
+        description: msg,
+      });
+      return;
+    }
+
     const countriesCheck = parseAllowedCountriesInput(editForm.allowedCountries);
     if (!countriesCheck.valid) {
       setEditCountriesError(countriesCheck.error ?? 'Invalid allowed countries format.');
@@ -651,6 +713,10 @@ export function TasksPage() {
     }
 
     const parsedMinutes = parseJobLengthMinutes(editForm.jobLength);
+    const normalizedCpaNetwork =
+      !isEscrowLocked && editForm.verificationType === 'auto_cpa_postback'
+        ? normalizeCpaNetwork(editForm.cpaNetwork)
+        : undefined;
 
     setEditing(true);
     try {
@@ -667,6 +733,7 @@ export function TasksPage() {
               maxCompletions: maxNum,
               verificationType: editForm.verificationType,
               verificationChatId: normalizedChatId,
+              ...(normalizedCpaNetwork ? { cpaNetwork: normalizedCpaNetwork } : {}),
             }),
         targetUrl: editForm.targetUrl.trim(),
         jobLength: parsedMinutes ?? (editForm.jobLength.trim() || undefined),
@@ -929,6 +996,7 @@ export function TasksPage() {
                     const completedCount = getTaskCompletedCount(task);
                     const pct = Math.min(100, Math.round((completedCount / max) * 100));
                     const isAutoJoin = task.verification_type === 'auto_telegram_join';
+                    const isAutoCpa = task.verification_type === 'auto_cpa_postback';
                     const isAdvTask = isAdvertiserTask(task);
                     return (
                       <tr key={task.id} className="hover:bg-slate-800/30">
@@ -975,6 +1043,11 @@ export function TasksPage() {
                                 </p>
                               ) : null}
                             </div>
+                          ) : isAutoCpa ? (
+                            <span className="inline-flex items-center gap-1.5 rounded-md border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 text-xs font-medium text-violet-300 whitespace-nowrap">
+                              <Link2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span>Auto CPA · {normalizeCpaNetwork(task.cpa_network)}</span>
+                            </span>
                           ) : (
                             <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-xs font-medium text-slate-300 whitespace-nowrap">
                               <ImageIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -1524,10 +1597,9 @@ export function TasksPage() {
               }
               className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
             >
-              <option value="manual_screenshot">Manual Screenshot Review</option>
-              <option value="auto_telegram_join">
-                Instant Telegram Bot Join Check (getChatMember)
-              </option>
+              <option value="manual_screenshot">Manual Screenshot (Social / Web)</option>
+              <option value="auto_telegram_join">Auto Telegram Join (Bot Check)</option>
+              <option value="auto_cpa_postback">Auto CPA Postback (S2S Tracking)</option>
             </select>
           </div>
 
@@ -1560,6 +1632,55 @@ export function TasksPage() {
                 the numeric <span className="font-mono">-100...</span> chat ID here alongside the
                 invite link in Target URL.
               </p>
+            </div>
+          ) : null}
+
+          {taskForm.verificationType === 'auto_cpa_postback' ? (
+            <div className="space-y-3 rounded-lg border border-violet-500/25 bg-violet-500/5 p-3.5">
+              <div>
+                <label
+                  htmlFor="task-cpa-network"
+                  className="mb-1 block text-xs font-medium text-violet-300"
+                >
+                  CPA Network Identifier
+                </label>
+                <input
+                  id="task-cpa-network"
+                  type="text"
+                  value={taskForm.cpaNetwork}
+                  onChange={(e) =>
+                    setTaskForm((p) => ({ ...p, cpaNetwork: e.target.value.toLowerCase() }))
+                  }
+                  onBlur={() =>
+                    setTaskForm((p) => ({
+                      ...p,
+                      cpaNetwork: normalizeCpaNetwork(p.cpaNetwork),
+                    }))
+                  }
+                  placeholder="mylead, cpagrip, adscend (default: cpa)"
+                  className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-violet-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="rounded-lg border border-slate-800 bg-[#060913] p-2.5">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-slate-300">
+                    Partner Postback URL Template
+                  </span>
+                  <CopyButton
+                    value={buildCpaPostbackTemplateUrl(SUPABASE_URL, taskForm.cpaNetwork)}
+                    label="Copy partner postback URL template"
+                  />
+                </div>
+                <p className="select-all break-all font-mono text-[11px] text-violet-200">
+                  {buildCpaPostbackTemplateUrl(SUPABASE_URL, taskForm.cpaNetwork)}
+                </p>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">
+                  Replace <span className="font-mono text-slate-200">YOUR_CPA_SECRET</span> with
+                  your server <span className="font-mono text-slate-200">CPA_SECRET</span> before
+                  pasting into your affiliate network dashboard.
+                </p>
+              </div>
             </div>
           ) : null}
 
@@ -1670,10 +1791,30 @@ export function TasksPage() {
               required
               type="url"
               value={taskForm.targetUrl}
-              onChange={(e) => setTaskForm((p) => ({ ...p, targetUrl: e.target.value }))}
-              placeholder="https://t.me/payvora"
+              onChange={(e) => {
+                setTaskForm((p) => ({ ...p, targetUrl: e.target.value }));
+                if (targetUrlError) setTargetUrlError(null);
+              }}
+              placeholder={
+                taskForm.verificationType === 'auto_cpa_postback'
+                  ? 'https://partner.com/offer?aff_sub={click_id}'
+                  : 'https://t.me/payvora'
+              }
               className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
             />
+            {targetUrlError ? <p className="mt-1 text-xs text-red-400">{targetUrlError}</p> : null}
+            {taskForm.verificationType === 'auto_cpa_postback' ? (
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                Paste a tracking link with <span className="font-mono text-slate-200">{'{click_id}'}</span>,{' '}
+                <span className="font-mono text-slate-200">{'{subid}'}</span>, or{' '}
+                <span className="font-mono text-slate-200">{'{aff_sub}'}</span> (e.g.{' '}
+                <span className="font-mono text-slate-300">
+                  https://partner.com/offer?aff_sub={'{click_id}'}
+                </span>
+                ), or paste a plain CPA link and Payvora will automatically append{' '}
+                <span className="font-mono text-slate-200">?subid=pvt_...</span> per user click.
+              </p>
+            ) : null}
           </div>
 
           <div>
@@ -1697,7 +1838,7 @@ export function TasksPage() {
                 <label htmlFor="task-proof" className="text-xs font-medium text-slate-300">
                   Proof Instructions
                 </label>
-                {taskForm.verificationType === 'auto_telegram_join' ? (
+                {taskForm.verificationType !== 'manual_screenshot' ? (
                   <button
                     type="button"
                     onClick={() => setShowAutoProofField(false)}
@@ -1717,7 +1858,11 @@ export function TasksPage() {
             </div>
           ) : (
             <div className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-[#060913] px-3 py-2 text-xs text-slate-400">
-              <span>Bot verification prompt defaulted automatically.</span>
+              <span>
+                {taskForm.verificationType === 'auto_cpa_postback'
+                  ? 'S2S postback prompt defaulted automatically.'
+                  : 'Bot verification prompt defaulted automatically.'}
+              </span>
               <button
                 type="button"
                 onClick={() => setShowAutoProofField(true)}
@@ -1887,16 +2032,39 @@ export function TasksPage() {
                 disabled={isAdvertiserTask(editTarget)}
                 value={editForm.verificationType}
                 onChange={(e) => {
+                  const nextType = e.target.value as TaskVerificationType;
                   setEditChatIdError(null);
-                  setEditForm((p) => ({
-                    ...p,
-                    verificationType: e.target.value as TaskVerificationType,
-                  }));
+                  setEditTargetUrlError(null);
+                  setEditForm((p) => {
+                    const trimmedProof = p.proofInstructions.trim();
+                    const isDefaultProof =
+                      !trimmedProof ||
+                      trimmedProof === DEFAULT_MANUAL_PROOF_INSTRUCTIONS ||
+                      trimmedProof === DEFAULT_AUTO_PROOF_INSTRUCTIONS ||
+                      trimmedProof === DEFAULT_CPA_PROOF_INSTRUCTIONS;
+                    let nextInstructions = p.proofInstructions;
+                    if (isDefaultProof) {
+                      if (nextType === 'auto_telegram_join') {
+                        nextInstructions = DEFAULT_AUTO_PROOF_INSTRUCTIONS;
+                      } else if (nextType === 'auto_cpa_postback') {
+                        nextInstructions = DEFAULT_CPA_PROOF_INSTRUCTIONS;
+                      } else {
+                        nextInstructions = DEFAULT_MANUAL_PROOF_INSTRUCTIONS;
+                      }
+                    }
+                    return {
+                      ...p,
+                      verificationType: nextType,
+                      cpaNetwork: p.cpaNetwork.trim() || 'cpa',
+                      proofInstructions: nextInstructions,
+                    };
+                  });
                 }}
                 className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 text-sm text-slate-100 focus:border-blue-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
               >
-                <option value="manual_screenshot">Manual Screenshot Review</option>
-                <option value="auto_telegram_join">Instant Telegram Bot Join Check</option>
+                <option value="manual_screenshot">Manual Screenshot (Social / Web)</option>
+                <option value="auto_telegram_join">Auto Telegram Join (Bot Check)</option>
+                <option value="auto_cpa_postback">Auto CPA Postback (S2S Tracking)</option>
               </select>
             </div>
             <div>
@@ -1944,6 +2112,55 @@ export function TasksPage() {
                 className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
               />
               {editChatIdError ? <p className="text-xs text-red-400">{editChatIdError}</p> : null}
+            </div>
+          ) : null}
+
+          {!isAdvertiserTask(editTarget) && editForm.verificationType === 'auto_cpa_postback' ? (
+            <div className="space-y-3 rounded-lg border border-violet-500/25 bg-violet-500/5 p-3.5">
+              <div>
+                <label
+                  htmlFor="edit-task-cpa-network"
+                  className="mb-1 block text-xs font-medium text-violet-300"
+                >
+                  CPA Network Identifier
+                </label>
+                <input
+                  id="edit-task-cpa-network"
+                  type="text"
+                  value={editForm.cpaNetwork}
+                  onChange={(e) =>
+                    setEditForm((p) => ({ ...p, cpaNetwork: e.target.value.toLowerCase() }))
+                  }
+                  onBlur={() =>
+                    setEditForm((p) => ({
+                      ...p,
+                      cpaNetwork: normalizeCpaNetwork(p.cpaNetwork),
+                    }))
+                  }
+                  placeholder="mylead, cpagrip, adscend (default: cpa)"
+                  className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-violet-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="rounded-lg border border-slate-800 bg-[#060913] p-2.5">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-slate-300">
+                    Partner Postback URL Template
+                  </span>
+                  <CopyButton
+                    value={buildCpaPostbackTemplateUrl(SUPABASE_URL, editForm.cpaNetwork)}
+                    label="Copy partner postback URL template"
+                  />
+                </div>
+                <p className="select-all break-all font-mono text-[11px] text-violet-200">
+                  {buildCpaPostbackTemplateUrl(SUPABASE_URL, editForm.cpaNetwork)}
+                </p>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">
+                  Replace <span className="font-mono text-slate-200">YOUR_CPA_SECRET</span> with
+                  your server <span className="font-mono text-slate-200">CPA_SECRET</span> before
+                  pasting into your affiliate network dashboard.
+                </p>
+              </div>
             </div>
           ) : null}
 
@@ -2057,9 +2274,27 @@ export function TasksPage() {
               required
               type="url"
               value={editForm.targetUrl}
-              onChange={(e) => setEditForm((p) => ({ ...p, targetUrl: e.target.value }))}
+              onChange={(e) => {
+                setEditForm((p) => ({ ...p, targetUrl: e.target.value }));
+                if (editTargetUrlError) setEditTargetUrlError(null);
+              }}
               className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
             />
+            {editTargetUrlError ? (
+              <p className="mt-1 text-xs text-red-400">{editTargetUrlError}</p>
+            ) : null}
+            {!isAdvertiserTask(editTarget) && editForm.verificationType === 'auto_cpa_postback' ? (
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                Paste a tracking link with <span className="font-mono text-slate-200">{'{click_id}'}</span>,{' '}
+                <span className="font-mono text-slate-200">{'{subid}'}</span>, or{' '}
+                <span className="font-mono text-slate-200">{'{aff_sub}'}</span> (e.g.{' '}
+                <span className="font-mono text-slate-300">
+                  https://partner.com/offer?aff_sub={'{click_id}'}
+                </span>
+                ), or paste a plain CPA link and Payvora will automatically append{' '}
+                <span className="font-mono text-slate-200">?subid=pvt_...</span> per user click.
+              </p>
+            ) : null}
           </div>
 
           <div>
@@ -2096,6 +2331,7 @@ export function TasksPage() {
               onClick={() => {
                 setEditTarget(null);
                 setEditChatIdError(null);
+                setEditTargetUrlError(null);
                 setEditCountriesError(null);
               }}
               className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50"
@@ -2187,6 +2423,14 @@ export function TasksPage() {
                       {detailTask.verification_type || 'manual_screenshot'}
                     </span>
                   </div>
+                  {detailTask.verification_type === 'auto_cpa_postback' ? (
+                    <div>
+                      <span className="text-slate-400">CPA Network: </span>
+                      <span className="font-mono text-violet-300">
+                        {normalizeCpaNetwork(detailTask.cpa_network)}
+                      </span>
+                    </div>
+                  ) : null}
                   {detailTask.verification_chat_id ? (
                     <div>
                       <span className="text-slate-400">Telegram Chat ID: </span>
