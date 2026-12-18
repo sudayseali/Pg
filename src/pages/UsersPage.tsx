@@ -2,13 +2,16 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
+  CheckCircle2,
   DollarSign,
   Eye,
   KeyRound,
+  RefreshCw,
   Search,
   ShieldAlert,
   UserCheck,
   Users,
+  XCircle,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -34,9 +37,15 @@ import { Modal } from '../components/ui/Modal';
 import { TableSkeleton } from '../components/ui/Skeletons';
 import { EntityTimelinePanel } from '../components/traceability/EntityTimelinePanel';
 import { AdminNotesPanel } from '../components/traceability/AdminNotesPanel';
-import type { AppUser, UserDetailsResponse } from '../types/admin';
+import type {
+  AppUser,
+  UserDetailsResponse,
+  VerifyUserChannelStatusResponse,
+} from '../types/admin';
 
-type UserStatusFilter = 'all' | 'active' | 'suspended';
+type UserStatusFilter = 'all' | 'active' | 'suspended' | 'under_review';
+type TargetStanding = 'active' | 'under_review' | 'suspended';
+type SuspensionMode = 'temporary' | 'permanent';
 type UserDetailTab =
   | 'profile'
   | 'transactions'
@@ -76,7 +85,12 @@ export function UsersPage() {
 
   // Status modal
   const [statusTarget, setStatusTarget] = useState<AppUser | null>(null);
+  const [targetStanding, setTargetStanding] = useState<TargetStanding>('suspended');
+  const [suspensionMode, setSuspensionMode] = useState<SuspensionMode>('temporary');
+  const [durationDays, setDurationDays] = useState('7');
+  const [appealAllowed, setAppealAllowed] = useState(true);
   const [statusReason, setStatusReason] = useState('');
+  const [statusNotes, setStatusNotes] = useState('');
   const [updatingStatus, setUpdatingStatus] = useState(false);
 
   // Balance adjustment modal
@@ -95,6 +109,9 @@ export function UsersPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<UserDetailTab>('profile');
+  const [channelCheck, setChannelCheck] = useState<VerifyUserChannelStatusResponse | null>(null);
+  const [checkingChannels, setCheckingChannels] = useState(false);
+  const [channelError, setChannelError] = useState<string | null>(null);
 
   // Revoke sessions modal
   const [revokeTarget, setRevokeTarget] = useState<AppUser | null>(null);
@@ -143,6 +160,8 @@ export function UsersPage() {
     setDetailData(null);
     setDetailError(null);
     setDetailTab('profile');
+    setChannelCheck(null);
+    setChannelError(null);
     setDetailLoading(true);
     try {
       const res = await adminApi.getUserDetails({ userId: u.id });
@@ -160,33 +179,98 @@ export function UsersPage() {
     }
   }
 
+  async function handleVerifyChannels(userId: string) {
+    if (!canManageUsers || checkingChannels) return;
+    setCheckingChannels(true);
+    setChannelError(null);
+    try {
+      const res = await adminApi.verifyUserChannelStatus({ userId });
+      setChannelCheck(res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to verify Telegram channel status.';
+      setChannelError(msg);
+      pushToast({
+        variant: 'error',
+        title: 'Channel verification failed',
+        description: msg,
+      });
+    } finally {
+      setCheckingChannels(false);
+    }
+  }
+
+  function openStatusModal(u: AppUser) {
+    setStatusTarget(u);
+    setTargetStanding(u.status === 'active' ? 'suspended' : 'active');
+    setSuspensionMode(u.suspension_type === 'permanent' ? 'permanent' : 'temporary');
+    setDurationDays('7');
+    setAppealAllowed(u.suspension_appeal_allowed ?? true);
+    setStatusReason('');
+    setStatusNotes('');
+  }
+
   async function handleToggleStatus() {
     if (!statusTarget || updatingStatus) return;
-    const nextStatus = statusTarget.status === 'active' ? 'suspended' : 'active';
-    if (!statusReason.trim()) {
+    if (statusReason.trim().length < 3) {
       pushToast({
         variant: 'error',
         title: 'Reason required',
-        description: 'Provide an audit reason for changing account status.',
+        description: 'Provide an audit reason (at least 3 characters) for changing account standing.',
       });
       return;
     }
 
+    let parsedDays: number | undefined;
+    if (targetStanding === 'suspended' && suspensionMode === 'temporary') {
+      const num = Number.parseInt(durationDays, 10);
+      if (!Number.isFinite(num) || num < 1 || num > 3650) {
+        pushToast({
+          variant: 'error',
+          title: 'Invalid suspension duration',
+          description: 'Enter a valid duration between 1 and 3,650 days.',
+        });
+        return;
+      }
+      parsedDays = num;
+    }
+
     setUpdatingStatus(true);
     try {
-      await adminApi.updateUserStatus({
+      const res = await adminApi.updateUserStatus({
         userId: statusTarget.id,
-        status: nextStatus,
+        status: targetStanding,
         reason: statusReason.trim(),
+        ...(targetStanding === 'suspended'
+          ? {
+              suspensionType: suspensionMode,
+              ...(parsedDays !== undefined ? { durationDays: parsedDays } : {}),
+              appealAllowed,
+              notes: statusNotes.trim() || undefined,
+            }
+          : targetStanding === 'under_review'
+            ? {
+                suspensionType: 'under_review',
+                appealAllowed,
+                notes: statusNotes.trim() || undefined,
+              }
+            : {
+                notes: statusNotes.trim() || undefined,
+              }),
       });
+      const caseId = res.user?.suspension_case_id;
+      const caseSuffix = caseId ? ` · Case ${caseId.startsWith('#') ? caseId : `#${caseId}`}` : '';
       pushToast({
         variant: 'success',
-        title: `User ${nextStatus}`,
-        description: statusTarget.username ? `@${statusTarget.username}` : statusTarget.id,
+        title: `User status updated to ${targetStanding.replace('_', ' ')}`,
+        description: `${statusTarget.username ? `@${statusTarget.username}` : statusTarget.id}${caseSuffix}`,
       });
       setStatusTarget(null);
       setStatusReason('');
+      setStatusNotes('');
       await loadUsers();
+      if (detailUser?.id === statusTarget.id && res.user) {
+        setDetailData((prev) => (prev ? { ...prev, user: { ...prev.user, ...res.user } } : prev));
+      }
     } catch (err) {
       pushToast({
         variant: 'error',
@@ -303,6 +387,7 @@ export function UsersPage() {
           >
             <option value="all">All Statuses</option>
             <option value="active">Active</option>
+            <option value="under_review">Under Review</option>
             <option value="suspended">Suspended</option>
           </select>
 
@@ -423,10 +508,7 @@ export function UsersPage() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                setStatusTarget(u);
-                                setStatusReason('');
-                              }}
+                              onClick={() => openStatusModal(u)}
                               className={`inline-flex items-center gap-1 rounded border px-2.5 py-1.5 text-xs font-medium ${
                                 u.status === 'active'
                                   ? 'border-red-500/40 bg-red-500/10 text-red-300 hover:bg-red-500/20'
@@ -436,12 +518,12 @@ export function UsersPage() {
                               {u.status === 'active' ? (
                                 <>
                                   <ShieldAlert className="h-3.5 w-3.5" />
-                                  <span>Suspend</span>
+                                  <span>Restrict / Suspend</span>
                                 </>
                               ) : (
                                 <>
                                   <UserCheck className="h-3.5 w-3.5" />
-                                  <span>Activate</span>
+                                  <span>{u.status === 'under_review' ? 'Resolve Standing' : 'Activate'}</span>
                                 </>
                               )}
                             </button>
@@ -604,27 +686,98 @@ export function UsersPage() {
                       {formatDateTime(profileUser.last_active_at)}
                     </span>
                   </div>
-                  {profileUser.suspension_reason ? (
-                    <div className="sm:col-span-2">
-                      <span className="text-red-300">Suspension Reason: </span>
-                      <span className="text-slate-200">{profileUser.suspension_reason}</span>
+                  {profileUser.status !== 'active' ||
+                  profileUser.suspension_case_id ||
+                  profileUser.suspension_type ||
+                  profileUser.suspension_reason ? (
+                    <div className="sm:col-span-2 mt-1 space-y-1.5 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-amber-200">
+                          Enforcement &amp; Case Standing
+                        </span>
+                        {profileUser.suspension_case_id ? (
+                          <span className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-200">
+                            {profileUser.suspension_case_id.startsWith('#')
+                              ? profileUser.suspension_case_id
+                              : `#${profileUser.suspension_case_id}`}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3 text-[11px]">
+                        <div>
+                          <span className="text-slate-400">Mode: </span>
+                          <span className="font-mono capitalize text-slate-200">
+                            {(profileUser.suspension_type || profileUser.status).replace('_', ' ')}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400">Until: </span>
+                          <span className="font-mono text-slate-200">
+                            {profileUser.suspended_until
+                              ? formatDateTime(profileUser.suspended_until)
+                              : profileUser.suspension_type === 'permanent'
+                                ? 'Permanent'
+                                : '—'}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400">Appeals: </span>
+                          <span
+                            className={`font-medium ${
+                              profileUser.suspension_appeal_allowed === false
+                                ? 'text-red-300'
+                                : 'text-emerald-300'
+                            }`}
+                          >
+                            {profileUser.suspension_appeal_allowed === false ? 'Disabled' : 'Allowed'}
+                          </span>
+                        </div>
+                      </div>
+                      {profileUser.suspension_reason ? (
+                        <div>
+                          <span className="text-red-300">Reason: </span>
+                          <span className="text-slate-200">{profileUser.suspension_reason}</span>
+                        </div>
+                      ) : null}
+                      {profileUser.suspension_notes ? (
+                        <div>
+                          <span className="text-slate-400">Internal Notes: </span>
+                          <span className="text-slate-300">{profileUser.suspension_notes}</span>
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   {canManageUsers ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRevokeTarget(profileUser);
-                        setRevokeReason('');
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-500/20"
-                    >
-                      <KeyRound className="h-3.5 w-3.5" />
-                      <span>Revoke Active JWT Sessions</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRevokeTarget(profileUser);
+                          setRevokeReason('');
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-500/20"
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                        <span>Revoke Active JWT Sessions</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={checkingChannels}
+                        onClick={() => void handleVerifyChannels(profileUser.id)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-500/20 disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${checkingChannels ? 'animate-spin' : ''}`}
+                        />
+                        <span>
+                          {checkingChannels ? 'Checking Telegram...' : 'Verify Telegram Channels'}
+                        </span>
+                      </button>
+                    </div>
                   ) : (
                     <span />
                   )}
@@ -639,6 +792,86 @@ export function UsersPage() {
                     </Link>
                   ) : null}
                 </div>
+
+                {channelError ? (
+                  <div className="rounded-lg border border-red-500/35 bg-red-500/10 p-3 text-xs text-red-300">
+                    {channelError}
+                  </div>
+                ) : null}
+
+                {channelCheck && channelCheck.userId === profileUser.id ? (
+                  <div className="space-y-3 rounded-lg border border-slate-800 bg-[#060913] p-4 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-200">
+                        Live Telegram Channel Membership Check
+                      </span>
+                      <span className="font-mono text-[11px] text-slate-400">
+                        Checked {formatDateTime(channelCheck.checkedAt)}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#0B1120] px-3 py-2">
+                      <span className="text-slate-300">Required Platform Channel</span>
+                      <div className="flex items-center gap-2">
+                        {channelCheck.requiredChannel.isMember ? (
+                          <span className="inline-flex items-center gap-1 font-medium text-emerald-300">
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Member ({channelCheck.requiredChannel.status || 'member'})
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 font-medium text-red-300">
+                            <XCircle className="h-3.5 w-3.5" />
+                            Not a Member (
+                            {channelCheck.requiredChannel.error ||
+                              channelCheck.requiredChannel.status ||
+                              'left'}
+                            )
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {channelCheck.taskChannels?.length > 0 ? (
+                      <div className="space-y-1.5">
+                        <p className="text-[11px] font-medium text-slate-400">
+                          Auto-Join Task Channels ({channelCheck.taskChannels.length})
+                        </p>
+                        <div className="divide-y divide-slate-800/70 rounded-lg border border-slate-800 bg-[#0B1120]">
+                          {channelCheck.taskChannels.map((tc) => (
+                            <div
+                              key={tc.submissionId}
+                              className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate font-medium text-slate-200">
+                                  {tc.taskTitle || tc.taskId}
+                                </p>
+                                <p className="font-mono text-[10px] text-slate-400">
+                                  Chat: {tc.chatId} · {formatDateTime(tc.submittedAt)}
+                                </p>
+                              </div>
+                              {tc.isMember ? (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-300">
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                  {tc.status || 'Member'}
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-red-300">
+                                  <XCircle className="h-3.5 w-3.5" />
+                                  {tc.error || tc.status || 'Not Member'}
+                                </span>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-slate-500">
+                        No recent auto-join Telegram task submissions found for this user.
+                      </p>
+                    )}
+                  </div>
+                ) : null}
               </div>
             ) : null}
 
@@ -898,34 +1131,168 @@ export function UsersPage() {
         ) : null}
       </Modal>
 
-      {/* Suspend / Activate Modal */}
+      {/* Account Standing / Suspension Modal */}
       <Modal
         open={Boolean(statusTarget)}
-        title={
-          statusTarget?.status === 'active' ? 'Suspend User Account' : 'Reactivate User Account'
-        }
+        title="Update User Account Standing"
         subtitle={
           statusTarget
-            ? `${statusTarget.username ? `@${statusTarget.username}` : statusTarget.first_name || statusTarget.id}`
+            ? `${statusTarget.username ? `@${statusTarget.username}` : statusTarget.first_name || statusTarget.id} · Current: ${statusTarget.status.replace('_', ' ')}`
             : undefined
         }
-        onClose={() => setStatusTarget(null)}
+        onClose={() => {
+          if (!updatingStatus) setStatusTarget(null);
+        }}
         busy={updatingStatus}
       >
         <div className="space-y-4">
           <div>
+            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+              Target Account Standing
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { id: 'under_review', label: 'Under Review' },
+                  { id: 'suspended', label: 'Suspended' },
+                  { id: 'active', label: 'Active' },
+                ] as { id: TargetStanding; label: string }[]
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setTargetStanding(opt.id)}
+                  className={`h-9 rounded-lg border text-xs font-semibold transition-colors ${
+                    targetStanding === opt.id
+                      ? opt.id === 'active'
+                        ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                        : opt.id === 'under_review'
+                          ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
+                          : 'border-red-500/60 bg-red-500/15 text-red-300'
+                      : 'border-slate-800 bg-[#060913] text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {targetStanding === 'suspended' ? (
+            <div className="space-y-3 rounded-lg border border-slate-800 bg-[#060913] p-3.5">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                  Suspension Mode
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSuspensionMode('temporary')}
+                    className={`h-9 rounded-lg border text-xs font-semibold transition-colors ${
+                      suspensionMode === 'temporary'
+                        ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
+                        : 'border-slate-800 bg-[#0B1120] text-slate-400'
+                    }`}
+                  >
+                    Temporary (Duration)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSuspensionMode('permanent')}
+                    className={`h-9 rounded-lg border text-xs font-semibold transition-colors ${
+                      suspensionMode === 'permanent'
+                        ? 'border-red-500/60 bg-red-500/15 text-red-300'
+                        : 'border-slate-800 bg-[#0B1120] text-slate-400'
+                    }`}
+                  >
+                    Permanent Ban
+                  </button>
+                </div>
+              </div>
+
+              {suspensionMode === 'temporary' ? (
+                <div>
+                  <label
+                    htmlFor="user-suspend-days"
+                    className="mb-1.5 block text-xs font-medium text-slate-300"
+                  >
+                    Duration (Days)
+                  </label>
+                  <div className="mb-2 flex flex-wrap gap-1.5">
+                    {['1', '3', '7', '14', '30'].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setDurationDays(preset)}
+                        className={`rounded border px-2.5 py-1 font-mono text-[11px] font-medium ${
+                          durationDays === preset
+                            ? 'border-blue-500 bg-blue-600/20 text-sky-300'
+                            : 'border-slate-700 bg-[#0B1120] text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {preset}d
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    id="user-suspend-days"
+                    type="number"
+                    min="1"
+                    max="3650"
+                    value={durationDays}
+                    onChange={(e) => setDurationDays(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+                  />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {targetStanding !== 'active' ? (
+            <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-800 bg-[#060913] px-3.5 py-2.5 text-xs">
+              <div>
+                <p className="font-medium text-slate-200">Allow User Appeal Ticket</p>
+                <p className="text-[11px] text-slate-400">
+                  Permits user to submit an appeal referencing their #PV Case ID
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={appealAllowed}
+                onChange={(e) => setAppealAllowed(e.target.checked)}
+                className="h-4 w-4 accent-blue-600"
+              />
+            </label>
+          ) : null}
+
+          <div>
             <label htmlFor="user-status-reason" className="mb-1.5 block text-xs font-medium text-slate-300">
-              Audit Reason
+              Mandatory Audit Reason <span className="text-red-400">*</span>
             </label>
             <textarea
               id="user-status-reason"
-              rows={3}
+              rows={2}
               value={statusReason}
               onChange={(e) => setStatusReason(e.target.value)}
-              placeholder="Multi-account abuse or manual compliance release"
+              placeholder="Multi-account abuse, velocity anomaly, or compliance release"
               className="w-full rounded-lg border border-slate-800 bg-[#060913] p-3 text-sm text-slate-100"
             />
           </div>
+
+          <div>
+            <label htmlFor="user-status-notes" className="mb-1.5 block text-xs font-medium text-slate-300">
+              Internal Suspension Notes (Optional)
+            </label>
+            <textarea
+              id="user-status-notes"
+              rows={2}
+              value={statusNotes}
+              onChange={(e) => setStatusNotes(e.target.value)}
+              placeholder="Additional context for moderators and support agents"
+              className="w-full rounded-lg border border-slate-800 bg-[#060913] p-3 text-sm text-slate-100"
+            />
+          </div>
+
           <div className="flex justify-end gap-3">
             <button
               type="button"
@@ -940,16 +1307,20 @@ export function UsersPage() {
               disabled={updatingStatus}
               onClick={() => void handleToggleStatus()}
               className={`rounded-lg px-4 py-2 text-xs font-semibold text-white disabled:opacity-50 ${
-                statusTarget?.status === 'active'
-                  ? 'bg-red-600 hover:bg-red-500'
-                  : 'bg-emerald-600 hover:bg-emerald-500'
+                targetStanding === 'active'
+                  ? 'bg-emerald-600 hover:bg-emerald-500'
+                  : targetStanding === 'under_review'
+                    ? 'bg-amber-600 hover:bg-amber-500'
+                    : 'bg-red-600 hover:bg-red-500'
               }`}
             >
               {updatingStatus
                 ? 'Updating...'
-                : statusTarget?.status === 'active'
-                  ? 'Confirm Suspension'
-                  : 'Confirm Activation'}
+                : targetStanding === 'active'
+                  ? 'Confirm Activation'
+                  : targetStanding === 'under_review'
+                    ? 'Place Under Review'
+                    : `Confirm ${suspensionMode === 'permanent' ? 'Permanent' : 'Temporary'} Suspension`}
             </button>
           </div>
         </div>

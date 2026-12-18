@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   Coins,
+  DollarSign,
   Download,
   Eye,
   ExternalLink,
@@ -16,9 +17,10 @@ import {
   Play,
   Receipt,
   RefreshCw,
+  Scale,
   Search,
   ShieldAlert,
-  ShieldCheck,
+  Snowflake,
   UserCheck,
   Webhook,
   XCircle,
@@ -39,7 +41,9 @@ import {
   formatLedgerEntryLabel,
   formatMicroUsd,
   formatNumber,
+  formatServerReportToCsv,
   formatUsd,
+  generateIdempotencyKey,
   getAdvertiserWalletMetrics,
   getFraudFlagCount,
   isImageUrl,
@@ -47,6 +51,7 @@ import {
   triggerCsvDownload,
   truncateMiddle,
   usdToCoins,
+  validateAdvertiserBalanceAdjustment,
 } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
 import { AdvertiserDepositGatewaysCard } from '../components/advertisers/AdvertiserDepositGatewaysCard';
@@ -103,6 +108,8 @@ export function AdvertisersPage() {
   const canViewDashboard = hasPermission(admin?.role, 'view_dashboard');
   const canManageSettings = hasPermission(admin?.role, 'manage_settings');
   const canManageBalances = hasPermission(admin?.role, 'manage_balances');
+  const canManageUsers = hasPermission(admin?.role, 'manage_users');
+  const canReviewSubmissions = hasPermission(admin?.role, 'review_submissions');
   const canViewAuditLogs = hasPermission(admin?.role, 'view_audit_logs');
   const visibleTabs = useMemo(() => getVisibleAdvertiserTabs(admin?.role), [admin?.role]);
   const canAdvTab = visibleTabs.includes('advertisers');
@@ -162,6 +169,25 @@ export function AdvertisersPage() {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<AdvertiserDetailTab>('overview');
 
+  // Advertiser balance adjustment modal
+  const [advBalanceTarget, setAdvBalanceTarget] = useState<AdvertiserRecord | null>(null);
+  const [advBalanceType, setAdvBalanceType] = useState<'credit' | 'deduct'>('credit');
+  const [advBalanceAmount, setAdvBalanceAmount] = useState('');
+  const [advBalanceReason, setAdvBalanceReason] = useState('');
+  const [advBalanceIdemKey, setAdvBalanceIdemKey] = useState('');
+  const [advBalanceConfirmStep, setAdvBalanceConfirmStep] = useState(false);
+  const [advBalanceError, setAdvBalanceError] = useState<string | null>(null);
+  const [adjustingAdvBalance, setAdjustingAdvBalance] = useState(false);
+
+  // Advertiser cascade freeze / unfreeze modal
+  const [advFreezeTarget, setAdvFreezeTarget] = useState<AdvertiserRecord | null>(null);
+  const [advFreezeAction, setAdvFreezeAction] = useState<boolean>(true);
+  const [advFreezeAlsoUser, setAdvFreezeAlsoUser] = useState<boolean>(false);
+  const [advFreezeReason, setAdvFreezeReason] = useState('');
+  const [advFreezeError, setAdvFreezeError] = useState<string | null>(null);
+  const [freezingAdv, setFreezingAdv] = useState(false);
+  const [exportingServerLedger, setExportingServerLedger] = useState(false);
+
   // 2. Campaigns
   const [campStatusFilter, setCampStatusFilter] = useState<'all' | AdvertiserCampaignStatus>('all');
   const [campaigns, setCampaigns] = useState<AdvertiserCampaignRecord[]>([]);
@@ -211,6 +237,11 @@ export function AdvertisersPage() {
   const [subOversightLoading, setSubOversightLoading] = useState(false);
   const [selectedAdvSub, setSelectedAdvSub] = useState<AdvertiserSubmissionRecord | null>(null);
   const [brokenProofImgs, setBrokenProofImgs] = useState<Record<string, boolean>>({});
+  const [subOverrideTarget, setSubOverrideTarget] = useState<AdvertiserSubmissionRecord | null>(null);
+  const [subOverrideDecision, setSubOverrideDecision] = useState<'approved' | 'rejected'>('rejected');
+  const [subOverrideReason, setSubOverrideReason] = useState('');
+  const [subOverrideError, setSubOverrideError] = useState<string | null>(null);
+  const [overridingSub, setOverridingSub] = useState(false);
 
   // 5. Payment Webhooks
   const [webhookLogs, setWebhookLogs] = useState<PaymentWebhookLog[]>([]);
@@ -546,6 +577,200 @@ export function AdvertisersPage() {
 
     const csv = buildCsvContent(headers, rows);
     triggerCsvDownload('advertisers.csv', csv);
+  }
+
+  function openAdvBalanceModal(adv: AdvertiserRecord) {
+    setAdvBalanceTarget(adv);
+    setAdvBalanceType('credit');
+    setAdvBalanceAmount('');
+    setAdvBalanceReason('');
+    setAdvBalanceError(null);
+    setAdvBalanceConfirmStep(false);
+    setAdvBalanceIdemKey(generateIdempotencyKey('adv_bal'));
+  }
+
+  async function handleConfirmAdvBalance() {
+    if (!advBalanceTarget || adjustingAdvBalance || !canManageBalances) return;
+    const check = validateAdvertiserBalanceAdjustment(advBalanceAmount, advBalanceReason);
+    if (!check.valid || check.amount === undefined) {
+      setAdvBalanceError(check.error ?? 'Invalid balance adjustment.');
+      return;
+    }
+    if (!advBalanceConfirmStep) {
+      setAdvBalanceError(null);
+      setAdvBalanceConfirmStep(true);
+      return;
+    }
+
+    setAdjustingAdvBalance(true);
+    setAdvBalanceError(null);
+    try {
+      await adminApi.adjustAdvertiserBalance({
+        advertiserId: advBalanceTarget.id,
+        amount: check.amount,
+        type: advBalanceType,
+        reason: advBalanceReason.trim(),
+        idempotencyKey: advBalanceIdemKey,
+      });
+      pushToast({
+        variant: 'success',
+        title: `Advertiser balance ${advBalanceType === 'credit' ? 'credited' : 'deducted'}`,
+        description: `${formatUsd(check.amount)} (${formatCoins(usdToCoins(check.amount))})`,
+      });
+      const updatedId = advBalanceTarget.id;
+      setAdvBalanceTarget(null);
+      await Promise.all([
+        loadAdvertisers(),
+        loadAnalytics(),
+        detailAdvertiser?.id === updatedId
+          ? openAdvertiserDetails(detailAdvertiser)
+          : Promise.resolve(),
+      ]);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to adjust advertiser balance.';
+      setAdvBalanceError(msg);
+      pushToast({
+        variant: 'error',
+        title: 'Advertiser balance adjustment failed',
+        description: msg,
+      });
+    } finally {
+      setAdjustingAdvBalance(false);
+    }
+  }
+
+  function openAdvFreezeModal(adv: AdvertiserRecord) {
+    const isCurrentlyFrozen = adv.status === 'suspended';
+    setAdvFreezeTarget(adv);
+    setAdvFreezeAction(!isCurrentlyFrozen);
+    setAdvFreezeAlsoUser(false);
+    setAdvFreezeReason('');
+    setAdvFreezeError(null);
+  }
+
+  async function handleConfirmAdvFreeze(e: React.FormEvent) {
+    e.preventDefault();
+    if (!advFreezeTarget || freezingAdv || !canManageUsers) return;
+    if (advFreezeReason.trim().length < 3) {
+      setAdvFreezeError('Audit reason must be at least 3 characters.');
+      return;
+    }
+
+    setFreezingAdv(true);
+    setAdvFreezeError(null);
+    try {
+      const res = await adminApi.cascadeFreezeAdvertiser({
+        advertiserId: advFreezeTarget.id,
+        reason: advFreezeReason.trim(),
+        freeze: advFreezeAction,
+        alsoSuspendLinkedUser: advFreezeAlsoUser,
+      });
+      pushToast({
+        variant: 'success',
+        title: advFreezeAction ? 'Advertiser cascade-frozen' : 'Advertiser unfrozen',
+        description:
+          res.message ||
+          `${advFreezeTarget.username ? `@${advFreezeTarget.username}` : advFreezeTarget.id} updated.`,
+      });
+      const updatedId = advFreezeTarget.id;
+      setAdvFreezeTarget(null);
+      setAdvFreezeReason('');
+      await Promise.all([
+        loadAdvertisers(),
+        canCampTab ? loadCampaigns() : Promise.resolve(),
+        loadAnalytics(),
+        detailAdvertiser?.id === updatedId
+          ? openAdvertiserDetails(detailAdvertiser)
+          : Promise.resolve(),
+      ]);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to execute cascade freeze.';
+      setAdvFreezeError(msg);
+      pushToast({
+        variant: 'error',
+        title: 'Cascade freeze action failed',
+        description: msg,
+      });
+    } finally {
+      setFreezingAdv(false);
+    }
+  }
+
+  async function handleExportServerAdvertiserLedger() {
+    if (exportingServerLedger) return;
+    setExportingServerLedger(true);
+    try {
+      const res = await adminApi.exportAdminReport({
+        reportType: 'advertiser_ledger',
+        limit: 2000,
+      });
+      const { csv, rowCount } = formatServerReportToCsv(res);
+      triggerCsvDownload(
+        `advertiser-ledger-${new Date().toISOString().slice(0, 10)}.csv`,
+        csv,
+      );
+      pushToast({
+        variant: 'success',
+        title: 'Server ledger report exported',
+        description: `Downloaded ${formatNumber(res.count ?? rowCount)} ledger row(s).`,
+      });
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Failed to export server report',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setExportingServerLedger(false);
+    }
+  }
+
+  function openSubOverrideModal(sub: AdvertiserSubmissionRecord) {
+    setSubOverrideTarget(sub);
+    setSubOverrideDecision(canManageBalances && sub.status === 'rejected' ? 'approved' : 'rejected');
+    setSubOverrideReason('');
+    setSubOverrideError(null);
+  }
+
+  async function handleConfirmSubOverride(e: React.FormEvent) {
+    e.preventDefault();
+    if (!subOverrideTarget || overridingSub || !canReviewSubmissions) return;
+    if (subOverrideDecision === 'approved' && !canManageBalances) {
+      setSubOverrideError('Approving an escrow payout requires manage_balances permission.');
+      return;
+    }
+    if (subOverrideReason.trim().length < 3) {
+      setSubOverrideError('Dispute resolution reason must be at least 3 characters.');
+      return;
+    }
+
+    setOverridingSub(true);
+    setSubOverrideError(null);
+    try {
+      const res = await adminApi.overrideAdvertiserSubmission({
+        submissionId: subOverrideTarget.id,
+        decision: subOverrideDecision,
+        reason: subOverrideReason.trim(),
+      });
+      pushToast({
+        variant: 'success',
+        title: `Submission dispute overridden (${subOverrideDecision})`,
+        description: res.message || `Submission ${subOverrideTarget.id.slice(0, 10)} resolved.`,
+      });
+      setSubOverrideTarget(null);
+      setSubOverrideReason('');
+      await Promise.all([loadSubmissionOversight(), loadAnalytics()]);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to override submission.';
+      setSubOverrideError(msg);
+      pushToast({
+        variant: 'error',
+        title: 'Dispute override failed',
+        description: msg,
+      });
+    } finally {
+      setOverridingSub(false);
+    }
   }
 
   async function handleConfirmReconciliation(e: React.FormEvent) {
@@ -1013,6 +1238,18 @@ export function AdvertisersPage() {
                 <Download className="h-3.5 w-3.5" />
                 <span>Export CSV</span>
               </button>
+
+              <button
+                type="button"
+                disabled={exportingServerLedger}
+                onClick={() => void handleExportServerAdvertiserLedger()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-blue-500/40 bg-blue-500/10 px-3 text-xs font-medium text-sky-300 hover:bg-blue-500/20 disabled:opacity-50 whitespace-nowrap"
+              >
+                <Download className={`h-3.5 w-3.5 ${exportingServerLedger ? 'animate-pulse' : ''}`} />
+                <span>
+                  {exportingServerLedger ? 'Exporting...' : 'Export Full Report (Server)'}
+                </span>
+              </button>
             </div>
           </div>
 
@@ -1102,6 +1339,30 @@ export function AdvertisersPage() {
                                 <Eye className="h-3 w-3" />
                                 <span>Details</span>
                               </button>
+                              {canManageBalances ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openAdvBalanceModal(adv)}
+                                  className="inline-flex items-center gap-1 rounded border border-slate-700 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800"
+                                >
+                                  <DollarSign className="h-3 w-3" />
+                                  <span>Adjust</span>
+                                </button>
+                              ) : null}
+                              {canManageUsers ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openAdvFreezeModal(adv)}
+                                  className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-medium ${
+                                    adv.status === 'suspended'
+                                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                                      : 'border-red-500/40 bg-red-500/10 text-red-300 hover:bg-red-500/20'
+                                  }`}
+                                >
+                                  <Snowflake className="h-3 w-3" />
+                                  <span>{adv.status === 'suspended' ? 'Unfreeze' : 'Freeze'}</span>
+                                </button>
+                              ) : null}
                               {adv.status !== 'active' ? (
                                 <button
                                   type="button"
@@ -2032,9 +2293,21 @@ export function AdvertisersPage() {
                     )}
                   </div>
 
-                  <div className="rounded-lg border border-slate-800 bg-[#060913] px-3.5 py-2.5 text-xs text-slate-300">
-                    Managed exclusively by Advertiser Bot review queue (auto-approved after{' '}
-                    {slaHours}h if unreviewed).
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-[#060913] px-3.5 py-2.5 text-xs text-slate-300">
+                    <span>
+                      Managed by Advertiser Bot review queue (auto-approved after {slaHours}h if
+                      unreviewed).
+                    </span>
+                    {canReviewSubmissions ? (
+                      <button
+                        type="button"
+                        onClick={() => openSubOverrideModal(selectedAdvSub)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/20 whitespace-nowrap"
+                      >
+                        <Scale className="h-3.5 w-3.5" />
+                        <span>Override / Resolve Dispute</span>
+                      </button>
+                    ) : null}
                   </div>
                 </div>
               ) : (
@@ -2544,6 +2817,39 @@ export function AdvertisersPage() {
                     </div>
                   ) : null}
                 </div>
+
+                {canManageBalances || canManageUsers ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canManageBalances ? (
+                      <button
+                        type="button"
+                        onClick={() => openAdvBalanceModal(profileAdv)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20"
+                      >
+                        <DollarSign className="h-3.5 w-3.5" />
+                        <span>Adjust Advertiser Balance</span>
+                      </button>
+                    ) : null}
+                    {canManageUsers ? (
+                      <button
+                        type="button"
+                        onClick={() => openAdvFreezeModal(profileAdv)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium ${
+                          profileAdv.status === 'suspended'
+                            ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                            : 'border-red-500/35 bg-red-500/10 text-red-300 hover:bg-red-500/20'
+                        }`}
+                      >
+                        <Snowflake className="h-3.5 w-3.5" />
+                        <span>
+                          {profileAdv.status === 'suspended'
+                            ? 'Unfreeze Advertiser'
+                            : 'Cascade Freeze Advertiser'}
+                        </span>
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             ) : null}
 
@@ -3354,6 +3660,378 @@ export function AdvertisersPage() {
               </form>
             );
           })()
+        ) : null}
+      </Modal>
+
+      {/* Adjust Advertiser Balance Modal */}
+      <Modal
+        open={Boolean(advBalanceTarget)}
+        title="Audited Advertiser Balance Adjustment"
+        subtitle={
+          advBalanceTarget
+            ? `Available: ${formatUsd(getAdvertiserWalletMetrics(advBalanceTarget.wallet).available_balance)} · ${
+                advBalanceTarget.username ? `@${advBalanceTarget.username}` : advBalanceTarget.id
+              }`
+            : undefined
+        }
+        onClose={() => {
+          if (!adjustingAdvBalance) setAdvBalanceTarget(null);
+        }}
+        busy={adjustingAdvBalance}
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={advBalanceConfirmStep}
+              onClick={() => setAdvBalanceType('credit')}
+              className={`h-10 rounded-lg border text-xs font-semibold transition-colors ${
+                advBalanceType === 'credit'
+                  ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                  : 'border-slate-800 bg-[#060913] text-slate-400'
+              }`}
+            >
+              Credit (+ USD)
+            </button>
+            <button
+              type="button"
+              disabled={advBalanceConfirmStep}
+              onClick={() => setAdvBalanceType('deduct')}
+              className={`h-10 rounded-lg border text-xs font-semibold transition-colors ${
+                advBalanceType === 'deduct'
+                  ? 'border-red-500/50 bg-red-500/15 text-red-300'
+                  : 'border-slate-800 bg-[#060913] text-slate-400'
+              }`}
+            >
+              Deduct (- USD)
+            </button>
+          </div>
+
+          <div>
+            <label htmlFor="adv-bal-amount" className="mb-1 block text-xs font-medium text-slate-300">
+              Amount (USD · $0.001 to $10,000)
+            </label>
+            <input
+              id="adv-bal-amount"
+              type="number"
+              min="0.001"
+              max="10000"
+              step="0.001"
+              disabled={advBalanceConfirmStep}
+              value={advBalanceAmount}
+              onChange={(e) => {
+                setAdvBalanceAmount(e.target.value);
+                setAdvBalanceError(null);
+              }}
+              placeholder="10.00"
+              className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100 disabled:opacity-60"
+            />
+            <p className="mt-1 text-[11px] text-slate-400">
+              1 USD = 1,000 Coins
+              {advBalanceAmount.trim() !== '' && Number.parseFloat(advBalanceAmount) > 0
+                ? ` · Eq: ${formatCoins(usdToCoins(advBalanceAmount))}`
+                : ''}
+            </p>
+          </div>
+
+          <div>
+            <label htmlFor="adv-bal-reason" className="mb-1 block text-xs font-medium text-slate-300">
+              Mandatory Audit Reason (min 3 chars) <span className="text-red-400">*</span>
+            </label>
+            <textarea
+              id="adv-bal-reason"
+              rows={2}
+              disabled={advBalanceConfirmStep}
+              value={advBalanceReason}
+              onChange={(e) => {
+                setAdvBalanceReason(e.target.value);
+                setAdvBalanceError(null);
+              }}
+              placeholder="Manual deposit settlement or escrow correction"
+              className="w-full rounded-lg border border-slate-800 bg-[#060913] p-3 text-sm text-slate-100 disabled:opacity-60"
+            />
+          </div>
+
+          <div className="rounded-lg border border-slate-800 bg-[#060913] px-3 py-2 font-mono text-[11px] text-slate-400">
+            Idempotency Key: {advBalanceIdemKey}
+          </div>
+
+          {advBalanceError ? <p className="text-xs text-red-400">{advBalanceError}</p> : null}
+
+          {advBalanceConfirmStep ? (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
+              Confirm {advBalanceType === 'credit' ? 'crediting' : 'deducting'}{' '}
+              <span className="font-mono font-semibold">
+                {formatUsd(advBalanceAmount)} ({formatCoins(usdToCoins(advBalanceAmount))})
+              </span>{' '}
+              on this advertiser wallet?
+            </div>
+          ) : null}
+
+          <div className="flex justify-end gap-3 pt-1">
+            <button
+              type="button"
+              disabled={adjustingAdvBalance}
+              onClick={() => {
+                if (advBalanceConfirmStep) setAdvBalanceConfirmStep(false);
+                else setAdvBalanceTarget(null);
+              }}
+              className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
+            >
+              {advBalanceConfirmStep ? 'Back' : 'Cancel'}
+            </button>
+            <button
+              type="button"
+              disabled={adjustingAdvBalance}
+              onClick={() => void handleConfirmAdvBalance()}
+              className={`rounded-lg px-4 py-2 text-xs font-semibold text-white disabled:opacity-50 ${
+                advBalanceType === 'credit'
+                  ? 'bg-emerald-600 hover:bg-emerald-500'
+                  : 'bg-red-600 hover:bg-red-500'
+              }`}
+            >
+              {adjustingAdvBalance
+                ? 'Executing...'
+                : advBalanceConfirmStep
+                  ? `Execute ${advBalanceType === 'credit' ? 'Credit' : 'Deduction'}`
+                  : 'Review Adjustment'}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Cascade Freeze / Unfreeze Advertiser Modal */}
+      <Modal
+        open={Boolean(advFreezeTarget)}
+        title={advFreezeAction ? 'Cascade Freeze Advertiser' : 'Unfreeze Advertiser Account'}
+        subtitle={
+          advFreezeTarget?.username ? `@${advFreezeTarget.username}` : advFreezeTarget?.id
+        }
+        onClose={() => {
+          if (!freezingAdv) {
+            setAdvFreezeTarget(null);
+            setAdvFreezeError(null);
+          }
+        }}
+        busy={freezingAdv}
+      >
+        <form onSubmit={(e) => void handleConfirmAdvFreeze(e)} className="space-y-4">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setAdvFreezeAction(true)}
+              className={`h-9 rounded-lg border text-xs font-semibold transition-colors ${
+                advFreezeAction
+                  ? 'border-red-500/60 bg-red-500/15 text-red-300'
+                  : 'border-slate-800 bg-[#060913] text-slate-400'
+              }`}
+            >
+              Freeze &amp; Pause Campaigns
+            </button>
+            <button
+              type="button"
+              onClick={() => setAdvFreezeAction(false)}
+              className={`h-9 rounded-lg border text-xs font-semibold transition-colors ${
+                !advFreezeAction
+                  ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                  : 'border-slate-800 bg-[#060913] text-slate-400'
+              }`}
+            >
+              Unfreeze Account
+            </button>
+          </div>
+
+          <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-800 bg-[#060913] px-3.5 py-2.5 text-xs">
+            <div>
+              <p className="font-medium text-slate-200">
+                Also {advFreezeAction ? 'suspend' : 'restore'} linked worker user account
+              </p>
+              <p className="text-[11px] text-slate-400">
+                Matches Telegram ID across worker &amp; advertiser profiles
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={advFreezeAlsoUser}
+              onChange={(e) => setAdvFreezeAlsoUser(e.target.checked)}
+              className="h-4 w-4 accent-blue-600"
+            />
+          </label>
+
+          <div>
+            <label
+              htmlFor="adv-cascade-freeze-reason"
+              className="mb-1 block text-xs font-medium text-slate-300"
+            >
+              Mandatory Enforcement Reason (min 3 chars) <span className="text-red-400">*</span>
+            </label>
+            <textarea
+              id="adv-cascade-freeze-reason"
+              rows={3}
+              required
+              value={advFreezeReason}
+              onChange={(e) => {
+                setAdvFreezeReason(e.target.value);
+                if (advFreezeError) setAdvFreezeError(null);
+              }}
+              placeholder="Explain fraud ring, chargeback risk, or compliance release..."
+              className="w-full rounded-lg border border-slate-800 bg-[#060913] p-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+            />
+          </div>
+
+          {advFreezeError ? (
+            <div className="rounded-lg border border-red-500/40 bg-red-950/50 px-3 py-2 text-xs text-red-300">
+              {advFreezeError}
+            </div>
+          ) : null}
+
+          <div className="flex justify-end gap-3 pt-1">
+            <button
+              type="button"
+              disabled={freezingAdv}
+              onClick={() => {
+                setAdvFreezeTarget(null);
+                setAdvFreezeError(null);
+              }}
+              className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={freezingAdv}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold text-white disabled:opacity-50 ${
+                advFreezeAction
+                  ? 'bg-red-600 hover:bg-red-500'
+                  : 'bg-emerald-600 hover:bg-emerald-500'
+              }`}
+            >
+              <Snowflake className="h-3.5 w-3.5" />
+              <span>
+                {freezingAdv
+                  ? 'Applying...'
+                  : advFreezeAction
+                    ? 'Confirm Cascade Freeze'
+                    : 'Confirm Unfreeze'}
+              </span>
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Override Advertiser Submission Dispute Modal */}
+      <Modal
+        open={Boolean(subOverrideTarget)}
+        title="Override / Resolve Advertiser Submission"
+        subtitle={
+          subOverrideTarget
+            ? `${subOverrideTarget.task?.title || subOverrideTarget.task_id} · Current: ${subOverrideTarget.status}`
+            : undefined
+        }
+        onClose={() => {
+          if (!overridingSub) {
+            setSubOverrideTarget(null);
+            setSubOverrideError(null);
+          }
+        }}
+        busy={overridingSub}
+      >
+        {subOverrideTarget ? (
+          <form onSubmit={(e) => void handleConfirmSubOverride(e)} className="space-y-4">
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
+              Admin overrides bypass the advertiser&apos;s bot queue and settle or reject the
+              submission directly in the audit log.
+              {!canManageBalances ? (
+                <span className="mt-1 block text-amber-300">
+                  Note: Approving a disputed payout requires <span className="font-mono">manage_balances</span> permission.
+                </span>
+              ) : null}
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                Override Decision
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={!canManageBalances}
+                  onClick={() => setSubOverrideDecision('approved')}
+                  className={`h-9 rounded-lg border text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                    subOverrideDecision === 'approved'
+                      ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                      : 'border-slate-800 bg-[#060913] text-slate-400'
+                  }`}
+                >
+                  Approve &amp; Pay Worker
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSubOverrideDecision('rejected')}
+                  className={`h-9 rounded-lg border text-xs font-semibold transition-colors ${
+                    subOverrideDecision === 'rejected'
+                      ? 'border-red-500/60 bg-red-500/15 text-red-300'
+                      : 'border-slate-800 bg-[#060913] text-slate-400'
+                  }`}
+                >
+                  Reject Submission
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="sub-override-reason"
+                className="mb-1 block text-xs font-medium text-slate-300"
+              >
+                Mandatory Dispute Resolution Reason (min 3 chars){' '}
+                <span className="text-red-400">*</span>
+              </label>
+              <textarea
+                id="sub-override-reason"
+                rows={3}
+                required
+                value={subOverrideReason}
+                onChange={(e) => {
+                  setSubOverrideReason(e.target.value);
+                  if (subOverrideError) setSubOverrideError(null);
+                }}
+                placeholder="Verified worker proof satisfies campaign instructions despite advertiser rejection"
+                className="w-full rounded-lg border border-slate-800 bg-[#060913] p-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            {subOverrideError ? (
+              <div className="rounded-lg border border-red-500/40 bg-red-950/50 px-3 py-2 text-xs text-red-300">
+                {subOverrideError}
+              </div>
+            ) : null}
+
+            <div className="flex justify-end gap-3 pt-1">
+              <button
+                type="button"
+                disabled={overridingSub}
+                onClick={() => {
+                  setSubOverrideTarget(null);
+                  setSubOverrideError(null);
+                }}
+                className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={overridingSub}
+                className={`rounded-lg px-4 py-2 text-xs font-semibold text-white disabled:opacity-50 ${
+                  subOverrideDecision === 'approved'
+                    ? 'bg-emerald-600 hover:bg-emerald-500'
+                    : 'bg-red-600 hover:bg-red-500'
+                }`}
+              >
+                {overridingSub ? 'Submitting...' : `Confirm ${subOverrideDecision}`}
+              </button>
+            </div>
+          </form>
         ) : null}
       </Modal>
     </div>

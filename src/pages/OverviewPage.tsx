@@ -33,6 +33,7 @@ import {
   getTransactionBadgeMeta,
 } from '../lib/activityChart';
 import {
+  computePlatformSolvency,
   type DisplayCurrencyUnit,
   formatAmountByUnit,
   formatCoins,
@@ -857,74 +858,136 @@ export function OverviewPage() {
                   unitEconomics.advertiserNetFeeRevenueUsd ??
                   Math.max(0, (unitEconomics.advertiserFeeRevenueUsd ?? 0) - refTotal);
                 const offerGross = unitEconomics.offerwallGrossRevenueUsd;
+                const solvency = computePlatformSolvency({
+                  treasuryBalanceUsd: stats?.totalTreasuryBalance ?? 0,
+                  userLiabilityUsd: unitEconomics.userLiabilityUsd ?? 0,
+                  pendingWithdrawalsUsd: unitEconomics.pendingWithdrawalsUsd ?? 0,
+                  advertiserEscrowAvailableUsd: unitEconomics.advertiserEscrowAvailableUsd ?? 0,
+                  advertiserEscrowReservedUsd: unitEconomics.advertiserEscrowReservedUsd ?? 0,
+                });
 
                 return (
-                  <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-3">
-                    <div className="rounded-xl border border-slate-800/80 bg-[#050914] p-3.5">
-                      <p className="text-xs text-slate-400">User Wallet Liability</p>
-                      <p className="mt-1.5 font-mono text-base font-bold tabular-nums text-slate-100">
-                        {formatAmountByUnit(unitEconomics.userLiabilityUsd, displayUnit)}
-                      </p>
-                      <p className="mt-1 font-mono text-[11px] text-amber-300">
-                        Pending WD:{' '}
-                        {formatAmountByUnit(unitEconomics.pendingWithdrawalsUsd, displayUnit)}
-                      </p>
+                  <div className="mt-5 space-y-4">
+                    <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+                      <div className="rounded-xl border border-slate-800/80 bg-[#050914] p-3.5">
+                        <p className="text-xs text-slate-400">User Wallet Liability</p>
+                        <p className="mt-1.5 font-mono text-base font-bold tabular-nums text-slate-100">
+                          {formatAmountByUnit(unitEconomics.userLiabilityUsd, displayUnit)}
+                        </p>
+                        <p className="mt-1 font-mono text-[11px] text-amber-300">
+                          Pending WD:{' '}
+                          {formatAmountByUnit(unitEconomics.pendingWithdrawalsUsd, displayUnit)}
+                        </p>
+                      </div>
+
+                      <div className="rounded-xl border border-slate-800/80 bg-[#050914] p-3.5">
+                        <p className="text-xs text-slate-400">Advertiser Escrow Pool</p>
+                        <p className="mt-1.5 font-mono text-base font-bold tabular-nums text-indigo-300">
+                          {formatAmountByUnit(unitEconomics.advertiserEscrowAvailableUsd, displayUnit)}
+                        </p>
+                        <p className="mt-1 font-mono text-[11px] text-slate-400">
+                          Reserved:{' '}
+                          {formatAmountByUnit(unitEconomics.advertiserEscrowReservedUsd, displayUnit)}
+                        </p>
+                      </div>
+
+                      <div className="rounded-xl border border-slate-800/80 bg-[#050914] p-3.5">
+                        <p className="text-xs text-slate-400">Gross Advertiser Fees</p>
+                        <p className="mt-1.5 font-mono text-base font-bold tabular-nums text-sky-300">
+                          {formatAmountByUnit(unitEconomics.advertiserFeeRevenueUsd, displayUnit, 8)}
+                        </p>
+                        <p className="mt-1 font-mono text-[11px] text-emerald-300/90">
+                          Payvora Net: {formatAmountByUnit(netAdvFee, displayUnit, 8)}
+                        </p>
+                      </div>
+
+                      <div className="rounded-xl border border-slate-800/80 bg-[#050914] p-3.5">
+                        <p className="text-xs text-slate-400">Advertiser Referral Share</p>
+                        <p className="mt-1.5 font-mono text-base font-bold tabular-nums text-amber-300">
+                          {formatAmountByUnit(refTotal, displayUnit, 8)}
+                        </p>
+                        <p className="mt-1 font-mono text-[11px] text-slate-400">
+                          Pend: {formatAmountByUnit(refPending, displayUnit, 6)} · Paid:{' '}
+                          {formatAmountByUnit(refAvailable, displayUnit, 6)}
+                        </p>
+                      </div>
+
+                      <div className="rounded-xl border border-slate-800/80 bg-[#050914] p-3.5">
+                        <p className="text-xs text-slate-400">Offerwall Net Margin</p>
+                        <p className="mt-1.5 font-mono text-base font-bold tabular-nums text-emerald-300">
+                          {formatAmountByUnit(unitEconomics.offerwallNetMarginUsd, displayUnit, 6)}
+                        </p>
+                        <p className="mt-1 font-mono text-[11px] text-slate-500">
+                          {typeof offerGross === 'number'
+                            ? `Gross: ${formatAmountByUnit(offerGross, displayUnit, 6)}`
+                            : 'Partner spread retained'}
+                        </p>
+                      </div>
+
+                      <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5">
+                        <p className="text-xs font-medium text-emerald-200">Platform Net Revenue</p>
+                        <p className="mt-1.5 font-mono text-xl font-bold tabular-nums text-emerald-400">
+                          {formatAmountByUnit(unitEconomics.platformNetRevenueUsd, displayUnit, 8)}
+                        </p>
+                        <p className="mt-1 font-mono text-[11px] text-emerald-200/80">
+                          {displayUnit === 'coins'
+                            ? `${formatUsd(unitEconomics.platformNetRevenueUsd, 6)} · Net fees + Offerwall`
+                            : `${formatCoins(usdToCoins(unitEconomics.platformNetRevenueUsd))} · Excl. referral split`}
+                        </p>
+                      </div>
                     </div>
 
-                    <div className="rounded-xl border border-slate-800/80 bg-[#050914] p-3.5">
-                      <p className="text-xs text-slate-400">Advertiser Escrow Pool</p>
-                      <p className="mt-1.5 font-mono text-base font-bold tabular-nums text-indigo-300">
-                        {formatAmountByUnit(unitEconomics.advertiserEscrowAvailableUsd, displayUnit)}
-                      </p>
-                      <p className="mt-1 font-mono text-[11px] text-slate-400">
-                        Reserved:{' '}
-                        {formatAmountByUnit(unitEconomics.advertiserEscrowReservedUsd, displayUnit)}
-                      </p>
-                    </div>
+                    {/* Platform Solvency Guard */}
+                    <div
+                      className={`flex flex-wrap items-center justify-between gap-4 rounded-xl border p-4 ${
+                        solvency.isSolvent
+                          ? 'border-emerald-500/30 bg-emerald-500/5'
+                          : 'border-rose-500/40 bg-rose-500/10'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                              solvency.isSolvent
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                                : 'border-rose-500/40 bg-rose-500/20 text-rose-200'
+                            }`}
+                          >
+                            {solvency.isSolvent ? 'Solvent Reserve' : 'Reserve Deficit'}
+                          </span>
+                          <span className="text-xs font-semibold text-slate-200">
+                            Platform Solvency Guard
+                          </span>
+                        </div>
+                        <p className="mt-1 font-mono text-[11px] text-slate-400">
+                          Treasury Assets:{' '}
+                          <span className="text-slate-200">
+                            {formatAmountByUnit(solvency.treasuryBalanceUsd, displayUnit)}
+                          </span>{' '}
+                          vs. Total Liabilities (Users + Pending WD + Escrow):{' '}
+                          <span className="text-slate-200">
+                            {formatAmountByUnit(solvency.totalLiabilitiesUsd, displayUnit)}
+                          </span>
+                        </p>
+                      </div>
 
-                    <div className="rounded-xl border border-slate-800/80 bg-[#050914] p-3.5">
-                      <p className="text-xs text-slate-400">Gross Advertiser Fees</p>
-                      <p className="mt-1.5 font-mono text-base font-bold tabular-nums text-sky-300">
-                        {formatAmountByUnit(unitEconomics.advertiserFeeRevenueUsd, displayUnit, 8)}
-                      </p>
-                      <p className="mt-1 font-mono text-[11px] text-emerald-300/90">
-                        Payvora Net: {formatAmountByUnit(netAdvFee, displayUnit, 8)}
-                      </p>
-                    </div>
-
-                    <div className="rounded-xl border border-slate-800/80 bg-[#050914] p-3.5">
-                      <p className="text-xs text-slate-400">Advertiser Referral Share</p>
-                      <p className="mt-1.5 font-mono text-base font-bold tabular-nums text-amber-300">
-                        {formatAmountByUnit(refTotal, displayUnit, 8)}
-                      </p>
-                      <p className="mt-1 font-mono text-[11px] text-slate-400">
-                        Pend: {formatAmountByUnit(refPending, displayUnit, 6)} · Paid:{' '}
-                        {formatAmountByUnit(refAvailable, displayUnit, 6)}
-                      </p>
-                    </div>
-
-                    <div className="rounded-xl border border-slate-800/80 bg-[#050914] p-3.5">
-                      <p className="text-xs text-slate-400">Offerwall Net Margin</p>
-                      <p className="mt-1.5 font-mono text-base font-bold tabular-nums text-emerald-300">
-                        {formatAmountByUnit(unitEconomics.offerwallNetMarginUsd, displayUnit, 6)}
-                      </p>
-                      <p className="mt-1 font-mono text-[11px] text-slate-500">
-                        {typeof offerGross === 'number'
-                          ? `Gross: ${formatAmountByUnit(offerGross, displayUnit, 6)}`
-                          : 'Partner spread retained'}
-                      </p>
-                    </div>
-
-                    <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5">
-                      <p className="text-xs font-medium text-emerald-200">Platform Net Revenue</p>
-                      <p className="mt-1.5 font-mono text-xl font-bold tabular-nums text-emerald-400">
-                        {formatAmountByUnit(unitEconomics.platformNetRevenueUsd, displayUnit, 8)}
-                      </p>
-                      <p className="mt-1 font-mono text-[11px] text-emerald-200/80">
-                        {displayUnit === 'coins'
-                          ? `${formatUsd(unitEconomics.platformNetRevenueUsd, 6)} · Net fees + Offerwall`
-                          : `${formatCoins(usdToCoins(unitEconomics.platformNetRevenueUsd))} · Excl. referral split`}
-                      </p>
+                      <div className="text-right font-mono tabular-nums">
+                        <p
+                          className={`text-base font-bold ${
+                            solvency.isSolvent ? 'text-emerald-400' : 'text-rose-300'
+                          }`}
+                        >
+                          {solvency.surplusOrDeficitUsd >= 0 ? '+' : '-'}
+                          {formatAmountByUnit(
+                            Math.abs(solvency.surplusOrDeficitUsd),
+                            displayUnit,
+                          )}
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          Coverage: {formatPercent(solvency.coveragePercent)}
+                        </p>
+                      </div>
                     </div>
                   </div>
                 );

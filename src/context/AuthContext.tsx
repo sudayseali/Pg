@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { adminApi, registerUnauthorizedHandler } from '../lib/adminApi';
@@ -15,9 +15,16 @@ import type {
 
 export type AdminDataDays = 7 | 14 | 30;
 
+const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+
 export interface AuthErrorState {
   code: string;
   message: string;
+}
+
+export interface MfaChallengeState {
+  factorId: string;
+  email?: string | null;
 }
 
 interface AuthContextValue {
@@ -34,8 +41,12 @@ interface AuthContextValue {
   loading: boolean;
   signingIn: boolean;
   authError: AuthErrorState | null;
+  mfaChallenge: MfaChallengeState | null;
+  verifyingMfa: boolean;
   signIn: (email: string, password: string) => Promise<boolean>;
-  signOut: () => Promise<void>;
+  verifyMfaCode: (code: string) => Promise<boolean>;
+  cancelMfaChallenge: () => Promise<void>;
+  signOut: (reason?: AuthErrorState) => Promise<void>;
   refreshAdminData: (days?: AdminDataDays) => Promise<void>;
   clearAuthError: () => void;
 }
@@ -56,8 +67,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState<boolean>(true);
   const [signingIn, setSigningIn] = useState<boolean>(false);
   const [authError, setAuthError] = useState<AuthErrorState | null>(null);
+  const [mfaChallenge, setMfaChallenge] = useState<MfaChallengeState | null>(null);
+  const [verifyingMfa, setVerifyingMfa] = useState<boolean>(false);
+  const lastActivityRef = useRef<number>(Date.now());
 
-  const handleUnauthorized = useCallback(() => {
+  const clearConsoleState = useCallback(() => {
     setAdmin(null);
     setStats(null);
     setRecentTransactions([]);
@@ -66,13 +80,42 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setTopEarners([]);
     setOpenDisputesCount(0);
     setOpenSupportCount(0);
+    setMfaChallenge(null);
+  }, []);
+
+  const handleUnauthorized = useCallback(() => {
+    clearConsoleState();
     void supabase.auth.signOut();
     navigate('/login', { replace: true });
-  }, [navigate]);
+  }, [clearConsoleState, navigate]);
 
   useEffect(() => {
     return registerUnauthorizedHandler(handleUnauthorized);
   }, [handleUnauthorized]);
+
+  const checkMfaAssurance = useCallback(async (email?: string | null): Promise<boolean> => {
+    try {
+      const { data: aalData, error: aalError } =
+        await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+      if (aalError || !aalData) {
+        return false;
+      }
+      if (aalData.currentLevel !== 'aal2' && aalData.nextLevel === 'aal2') {
+        const { data: factorsData, error: factorsError } = await supabase.auth.mfa.listFactors();
+        if (!factorsError && factorsData?.totp) {
+          const verifiedTotp = factorsData.totp.find((f) => f.status === 'verified');
+          if (verifiedTotp) {
+            setMfaChallenge({ factorId: verifiedTotp.id, email: email ?? null });
+            return true;
+          }
+        }
+      }
+    } catch {
+      // Fall through if MFA API is not enabled on project
+    }
+    setMfaChallenge(null);
+    return false;
+  }, []);
 
   const hydrateAdminSession = useCallback(
     async (daysOverride?: AdminDataDays) => {
@@ -95,17 +138,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             ? (data.stats?.openSupportMessages ?? 0)
             : 0,
         );
+        lastActivityRef.current = Date.now();
         return true;
       } catch (err) {
         if (err instanceof StructuredApiError) {
           if (err.code === 'FORBIDDEN_NOT_ADMIN' || err.code === 'FORBIDDEN_INACTIVE_ADMIN') {
             setAuthError({ code: err.code, message: err.message });
-            setAdmin(null);
-            setStats(null);
-            setRecentTransactions([]);
-            setDailySeries([]);
-            setUnitEconomics(null);
-            setTopEarners([]);
+            clearConsoleState();
             await supabase.auth.signOut();
             return false;
           }
@@ -124,7 +163,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
     },
-    [handleUnauthorized, selectedDays],
+    [clearConsoleState, handleUnauthorized, selectedDays],
   );
 
   useEffect(() => {
@@ -143,6 +182,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      const needsMfa = await checkMfaAssurance(session.user?.email);
+      if (needsMfa) {
+        if (active) setLoading(false);
+        return;
+      }
+
       await hydrateAdminSession(14);
       if (active) setLoading(false);
     }
@@ -153,14 +198,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event) => {
       if (event === 'SIGNED_OUT') {
-        setAdmin(null);
-        setStats(null);
-        setRecentTransactions([]);
-        setDailySeries([]);
-        setUnitEconomics(null);
-        setTopEarners([]);
-        setOpenDisputesCount(0);
-        setOpenSupportCount(0);
+        clearConsoleState();
       }
     });
 
@@ -175,6 +213,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signIn = useCallback(
     async (email: string, password: string): Promise<boolean> => {
       setAuthError(null);
+      setMfaChallenge(null);
       const trimmedEmail = email.trim();
       if (!trimmedEmail || !password) {
         setAuthError({
@@ -197,14 +236,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setAuthError({
           code: 'MISSING_SUPABASE_CONFIG',
           message:
-            'VITE_SUPABASE_ANON_KEY is not configured. Add it to your environment before signing in.',
+            'VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY must be configured before signing in.',
         });
         return false;
       }
 
       setSigningIn(true);
       try {
-        const { error } = await supabase.auth.signInWithPassword({
+        const { data, error } = await supabase.auth.signInWithPassword({
           email: trimmedEmail,
           password,
         });
@@ -217,6 +256,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return false;
         }
 
+        const needsMfa = await checkMfaAssurance(data.user?.email ?? trimmedEmail);
+        if (needsMfa) {
+          return false;
+        }
+
         const hydrated = await hydrateAdminSession(selectedDays);
         if (hydrated) {
           navigate('/', { replace: true });
@@ -226,22 +270,104 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setSigningIn(false);
       }
     },
-    [hydrateAdminSession, navigate, selectedDays],
+    [checkMfaAssurance, hydrateAdminSession, navigate, selectedDays],
   );
 
-  const signOut = useCallback(async () => {
-    await supabase.auth.signOut();
-    setAdmin(null);
-    setStats(null);
-    setRecentTransactions([]);
-    setDailySeries([]);
-    setUnitEconomics(null);
-    setTopEarners([]);
-    setOpenDisputesCount(0);
-    setOpenSupportCount(0);
-    setAuthError(null);
-    navigate('/login', { replace: true });
-  }, [navigate]);
+  const verifyMfaCode = useCallback(
+    async (code: string): Promise<boolean> => {
+      if (!mfaChallenge) return false;
+      const cleanCode = code.replace(/\D/g, '');
+      if (cleanCode.length !== 6) {
+        setAuthError({
+          code: 'MFA_INVALID_CODE',
+          message: 'Enter the 6-digit verification code from your authenticator app.',
+        });
+        return false;
+      }
+
+      setVerifyingMfa(true);
+      setAuthError(null);
+      try {
+        const { error } = await supabase.auth.mfa.challengeAndVerify({
+          factorId: mfaChallenge.factorId,
+          code: cleanCode,
+        });
+
+        if (error) {
+          setAuthError({
+            code: 'MFA_VERIFICATION_FAILED',
+            message: error.message,
+          });
+          return false;
+        }
+
+        setMfaChallenge(null);
+        const hydrated = await hydrateAdminSession(selectedDays);
+        if (hydrated) {
+          navigate('/', { replace: true });
+        }
+        return hydrated;
+      } finally {
+        setVerifyingMfa(false);
+      }
+    },
+    [hydrateAdminSession, mfaChallenge, navigate, selectedDays],
+  );
+
+  const signOut = useCallback(
+    async (reason?: AuthErrorState) => {
+      await supabase.auth.signOut();
+      clearConsoleState();
+      setAuthError(reason ?? null);
+      navigate('/login', { replace: true });
+    },
+    [clearConsoleState, navigate],
+  );
+
+  const cancelMfaChallenge = useCallback(async () => {
+    await signOut();
+  }, [signOut]);
+
+  useEffect(() => {
+    if (!admin) return;
+    lastActivityRef.current = Date.now();
+
+    const recordActivity = () => {
+      lastActivityRef.current = Date.now();
+    };
+
+    const checkIdle = () => {
+      if (Date.now() - lastActivityRef.current >= IDLE_TIMEOUT_MS) {
+        void signOut({
+          code: 'SESSION_IDLE_TIMEOUT',
+          message: 'Signed out after 30 minutes of inactivity. Please sign in again.',
+        });
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkIdle();
+      }
+    };
+
+    window.addEventListener('mousedown', recordActivity, { passive: true });
+    window.addEventListener('keydown', recordActivity, { passive: true });
+    window.addEventListener('touchstart', recordActivity, { passive: true });
+    window.addEventListener('scroll', recordActivity, { passive: true });
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    const intervalId = window.setInterval(checkIdle, 15000);
+
+    return () => {
+      window.removeEventListener('mousedown', recordActivity);
+      window.removeEventListener('keydown', recordActivity);
+      window.removeEventListener('touchstart', recordActivity);
+      window.removeEventListener('scroll', recordActivity);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.clearInterval(intervalId);
+    };
+  }, [admin, signOut]);
 
   const refreshAdminData = useCallback(
     async (days?: AdminDataDays) => {
@@ -268,7 +394,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         signingIn,
         authError,
+        mfaChallenge,
+        verifyingMfa,
         signIn,
+        verifyMfaCode,
+        cancelMfaChallenge,
         signOut,
         refreshAdminData,
         clearAuthError,

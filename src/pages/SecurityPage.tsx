@@ -30,6 +30,7 @@ import {
   formatDateTime,
   formatNumber,
   formatPercent,
+  formatServerReportToCsv,
   formatUsd,
   formatUsdAsCoins,
   getFraudFlagCount,
@@ -466,11 +467,10 @@ export function SecurityPage() {
     try {
       const res = await adminApi.exportAdminReport({
         reportType: 'fraud_intelligence',
-        format,
       });
 
       if (format === 'json') {
-        const payload = res.data ?? res;
+        const payload = res.intelligence ?? res.rows ?? res.data ?? res;
         const blob = new Blob([JSON.stringify(payload, null, 2)], {
           type: 'application/json;charset=utf-8;',
         });
@@ -480,8 +480,13 @@ export function SecurityPage() {
         a.download = `payvora-fraud-intelligence-${stamp}.json`;
         a.click();
         URL.revokeObjectURL(url);
-      } else if (typeof res.csv === 'string' && res.csv.trim().length > 0) {
-        triggerCsvDownload(`payvora-fraud-intelligence-${stamp}.csv`, res.csv);
+      } else if (
+        res.intelligence ||
+        (Array.isArray(res.rows) && res.rows.length > 0) ||
+        (typeof res.csv === 'string' && res.csv.trim().length > 0)
+      ) {
+        const { csv } = formatServerReportToCsv(res);
+        triggerCsvDownload(`payvora-fraud-intelligence-${stamp}.csv`, csv);
       } else {
         const rows: unknown[][] = [];
         radar.sharedWallets.forEach((w) =>
@@ -791,12 +796,12 @@ export function SecurityPage() {
                   id="max-daily-withdrawals"
                   type="number"
                   min={1}
-                  max={20}
+                  max={50}
                   value={config.max_daily_withdrawals}
                   onChange={(e) => {
                     const parsed = Number.parseInt(e.target.value, 10);
                     const clamped = Number.isFinite(parsed)
-                      ? Math.min(20, Math.max(1, parsed))
+                      ? Math.min(50, Math.max(1, parsed))
                       : 1;
                     setConfig((prev) => ({
                       ...prev,

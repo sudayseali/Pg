@@ -11,11 +11,13 @@ import {
   buildCsvContent,
   calculateCampaignUnitEconomicsPreview,
   coinsToUsd,
+  computePlatformSolvency,
   escapeCsvCell,
   formatAmountByUnit,
   formatCoins,
   formatLedgerEntryLabel,
   formatMicroUsd,
+  formatServerReportToCsv,
   formatUsd,
   formatUsdAsCoins,
   generateIdempotencyKey,
@@ -26,16 +28,20 @@ import {
   isAdvertiserTask,
   isImageUrl,
   isRejectedTelegramEmail,
+  MAX_BATCH_REJECT_IDS,
   normalizeGatewayHealth,
   normalizeTaskCategory,
   parseAllowedCountriesInput,
   parseAutoTelegramProof,
   parseJobLengthMinutes,
   StructuredApiError,
+  TASK_CATEGORIES,
   unwrapAdminApiResponse,
   usdToCoins,
+  validateAdvertiserBalanceAdjustment,
   validateAdvertiserBillingConfig,
   validateBalanceAdjustment,
+  validateBatchRejectSelection,
   validateRejectReason,
   validateTelegramChatId,
 } from './formatters';
@@ -671,5 +677,92 @@ test('Campaign unit economics preview matches Payvora upfront fee and 10% referr
     },
   );
 });
+
+test('Expanded TASK_CATEGORIES and normalizeTaskCategory support all social platforms', () => {
+  assert.ok(TASK_CATEGORIES.includes('YouTube'));
+  assert.ok(TASK_CATEGORIES.includes('TikTok'));
+  assert.ok(TASK_CATEGORIES.includes('X (Twitter)'));
+  assert.ok(TASK_CATEGORIES.includes('Telegram'));
+
+  assert.equal(normalizeTaskCategory('youtube'), 'YouTube');
+  assert.equal(normalizeTaskCategory('TikTok'), 'TikTok');
+  assert.equal(normalizeTaskCategory('twitter'), 'X (Twitter)');
+  assert.equal(normalizeTaskCategory('X (Twitter)'), 'X (Twitter)');
+  assert.equal(normalizeTaskCategory('telegram'), 'Telegram');
+  assert.equal(normalizeTaskCategory('instagram'), 'Instagram');
+  assert.equal(normalizeTaskCategory('facebook'), 'Facebook');
+  assert.equal(normalizeTaskCategory('linkedin'), 'LinkedIn');
+  assert.equal(normalizeTaskCategory('reddit'), 'Reddit');
+  assert.equal(normalizeTaskCategory('completely_unknown'), 'Other');
+});
+
+test('Batch reject validation enforces 1..25 limit and min 3-character reason', () => {
+  assert.equal(MAX_BATCH_REJECT_IDS, 25);
+  assert.equal(validateBatchRejectSelection([], 'Duplicate proof').valid, false);
+  const tooMany = Array.from({ length: 26 }, (_, idx) => `sub-${idx}`);
+  assert.equal(validateBatchRejectSelection(tooMany, 'Duplicate proof').valid, false);
+  assert.equal(validateBatchRejectSelection(['sub-1', 'sub-2'], 'no').valid, false);
+  assert.deepEqual(validateBatchRejectSelection(['sub-1', 'sub-2'], 'Blurred screenshot'), {
+    valid: true,
+  });
+});
+
+test('Advertiser balance adjustment validator enforces $0.001..$10,000 bounds and reason', () => {
+  assert.equal(validateAdvertiserBalanceAdjustment('0.0005', 'Manual reconciliation').valid, false);
+  assert.equal(validateAdvertiserBalanceAdjustment('10000.01', 'Manual reconciliation').valid, false);
+  assert.equal(validateAdvertiserBalanceAdjustment('25', 'ok').valid, false);
+  assert.deepEqual(validateAdvertiserBalanceAdjustment('25.5', 'Manual deposit credit'), {
+    valid: true,
+    amount: 25.5,
+  });
+});
+
+test('Platform solvency guard computes surplus and deficit coverage accurately', () => {
+  const solvent = computePlatformSolvency({
+    treasuryBalanceUsd: 1500,
+    userLiabilityUsd: 400,
+    pendingWithdrawalsUsd: 100,
+    advertiserEscrowAvailableUsd: 300,
+    advertiserEscrowReservedUsd: 200,
+  });
+  assert.equal(solvent.totalLiabilitiesUsd, 1000);
+  assert.equal(solvent.surplusOrDeficitUsd, 500);
+  assert.equal(solvent.isSolvent, true);
+  assert.equal(solvent.coveragePercent, 150);
+
+  const deficit = computePlatformSolvency({
+    treasuryBalanceUsd: 800,
+    userLiabilityUsd: 500,
+    pendingWithdrawalsUsd: 100,
+    advertiserEscrowAvailableUsd: 200,
+    advertiserEscrowReservedUsd: 200,
+  });
+  assert.equal(deficit.totalLiabilitiesUsd, 1000);
+  assert.equal(deficit.surplusOrDeficitUsd, -200);
+  assert.equal(deficit.isSolvent, false);
+  assert.equal(deficit.coveragePercent, 80);
+});
+
+test('formatServerReportToCsv serializes rows and fraud intelligence sections with formula protection', () => {
+  const rowReport = formatServerReportToCsv({
+    reportType: 'withdrawals',
+    count: 1,
+    rows: [{ id: 'wd-1', user: '=CMD()', amount: 15 }],
+  });
+  assert.equal(rowReport.rowCount, 1);
+  assert.equal(rowReport.csv, "id,user,amount\nwd-1,'=CMD(),15");
+
+  const intelReport = formatServerReportToCsv({
+    reportType: 'fraud_intelligence',
+    intelligence: {
+      sharedWallets: [{ wallet_address: 'T123', user_count: 3 }],
+      reusedProofs: [],
+    },
+  });
+  assert.equal(intelReport.rowCount, 2);
+  assert.match(intelReport.csv, /sharedWallets/);
+  assert.match(intelReport.csv, /reusedProofs/);
+});
+
 
 

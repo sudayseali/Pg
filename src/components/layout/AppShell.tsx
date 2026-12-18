@@ -8,6 +8,7 @@ import {
   ChevronDown,
   FileText,
   Home,
+  KeyRound,
   Layers,
   LayoutDashboard,
   LogOut,
@@ -26,6 +27,8 @@ import { useAuth } from '../../context/AuthContext';
 import { canAccessRoute, ROLE_LABELS } from '../../lib/rbac';
 import { formatNumber } from '../../lib/formatters';
 import { BrandMark } from '../ui/BrandMark';
+import { Modal } from '../ui/Modal';
+import { MfaEnrollmentCard } from '../auth/MfaEnrollmentCard';
 
 interface NavItem {
   path: string;
@@ -61,6 +64,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [searchFocused, setSearchFocused] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [mfaModalOpen, setMfaModalOpen] = useState(false);
 
   const alertsRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
@@ -486,7 +490,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <p className="truncate text-xs font-semibold text-slate-100">{displayName}</p>
                   <p className="truncate text-[11px] text-slate-400">{admin?.email}</p>
                   <p className="mt-1 text-[11px] font-medium text-blue-300">{roleLabel}</p>
-                  <div className="mt-3 border-t border-slate-800 pt-2">
+                  <div className="mt-3 space-y-1 border-t border-slate-800 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        setMfaModalOpen(true);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium text-emerald-300 hover:bg-slate-800 hover:text-emerald-200"
+                    >
+                      <KeyRound className="h-3.5 w-3.5" />
+                      <span>2FA Security</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -507,6 +522,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
       </div>
+
+      <Modal
+        open={mfaModalOpen}
+        title="Administrator Account Security"
+        subtitle="Manage TOTP two-factor authentication for your admin session."
+        onClose={() => setMfaModalOpen(false)}
+        maxWidthClass="max-w-2xl"
+      >
+        <MfaEnrollmentCard />
+      </Modal>
     </div>
   );
 }

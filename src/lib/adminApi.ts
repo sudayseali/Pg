@@ -1,8 +1,10 @@
-import { SUPABASE_ANON_KEY, SUPABASE_URL, supabase } from './supabase';
+import { isSupabaseConfigured, SUPABASE_ANON_KEY, SUPABASE_URL, supabase } from './supabase';
 import { StructuredApiError, unwrapAdminApiResponse } from './formatters';
 import type {
   AddAdminNoteResponse,
+  AdjustAdvertiserBalanceResponse,
   AdminNotesResponse,
+  AdminReportType,
   AdminTeamMember,
   AdvertiserAnalytics,
   AdvertiserCampaignRecord,
@@ -18,6 +20,8 @@ import type {
   AntiFraudResponse,
   ApiEnvelope,
   AppSettingItem,
+  AppUser,
+  BatchRejectSubmissionsResponse,
   BroadcastTarget,
   CascadeFreezeAdvertiserResponse,
   ClearIpRiskCacheResponse,
@@ -34,6 +38,7 @@ import type {
   OfferDispute,
   OfferProvider,
   OfferProvidersResponse,
+  OverrideAdvertiserSubmissionResponse,
   PaginatedAdvertisersResponse,
   PaginatedAuditLogsResponse,
   PaginatedOffersResponse,
@@ -54,6 +59,7 @@ import type {
   SystemHealthResponse,
   UpdateAdvertiserDepositSettingsResponse,
   UserDetailsResponse,
+  VerifyUserChannelStatusResponse,
 } from '../types/admin';
 
 let unauthorizedHandler: (() => void) | null = null;
@@ -114,6 +120,14 @@ export async function callAdminApi<T>(
   action: string,
   payload: Record<string, unknown> = {},
 ): Promise<T> {
+  if (!isSupabaseConfigured()) {
+    throw new StructuredApiError(
+      'Supabase configuration missing. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.',
+      'SUPABASE_NOT_CONFIGURED',
+      503,
+    );
+  }
+
   const {
     data: { session },
     error: sessionError,
@@ -173,7 +187,7 @@ export const adminApi = {
     page: number;
     limit: number;
     search?: string;
-    status?: 'all' | 'active' | 'suspended';
+    status?: 'all' | 'active' | 'suspended' | 'under_review';
   }) => callAdminApi<PaginatedUsersResponse>('get_users', params),
 
   getUserDetails: (params: { userId: string }) =>
@@ -181,9 +195,14 @@ export const adminApi = {
 
   updateUserStatus: (params: {
     userId: string;
-    status: 'active' | 'suspended';
+    status: 'active' | 'suspended' | 'under_review';
     reason: string;
-  }) => callAdminApi<{ user: unknown }>('update_user_status', params),
+    suspensionType?: 'temporary' | 'permanent' | 'under_review';
+    durationDays?: number;
+    suspendedUntil?: string;
+    appealAllowed?: boolean;
+    notes?: string;
+  }) => callAdminApi<{ user: AppUser }>('update_user_status', params),
 
   adjustUserBalance: (params: {
     userId: string;
@@ -195,6 +214,9 @@ export const adminApi = {
 
   revokeUserSessions: (params: { userId: string; reason?: string }) =>
     callAdminApi<RevokeUserSessionsResponse>('revoke_user_sessions', params),
+
+  verifyUserChannelStatus: (params: { userId: string }) =>
+    callAdminApi<VerifyUserChannelStatusResponse>('verify_user_channel_status', params),
 
   // C. Withdrawals & Transactions Ledger
   getTransactions: (params: {
@@ -287,6 +309,28 @@ export const adminApi = {
     decision: 'approved' | 'rejected';
     comment?: string;
   }) => callAdminApi<{ submission: unknown }>('review_submission', params),
+
+  batchRejectSubmissions: (params: { submissionIds: string[]; reason: string }) => {
+    if (!Array.isArray(params.submissionIds) || params.submissionIds.length === 0) {
+      return Promise.reject(
+        new StructuredApiError('Select at least 1 pending platform submission to reject.', 'INVALID_BATCH_SELECTION', 400),
+      );
+    }
+    if (params.submissionIds.length > 25) {
+      return Promise.reject(
+        new StructuredApiError('Batch rejection is limited to 25 submissions per request.', 'BATCH_LIMIT_EXCEEDED', 400),
+      );
+    }
+    if (params.reason.trim().length < 3) {
+      return Promise.reject(
+        new StructuredApiError('Rejection reason must be at least 3 characters.', 'INVALID_REASON', 400),
+      );
+    }
+    return callAdminApi<BatchRejectSubmissionsResponse>('batch_reject_submissions', {
+      submissionIds: params.submissionIds,
+      reason: params.reason.trim(),
+    });
+  },
 
   // E. Custom Offers Engine & Partner Marketplace
   getOfferProviders: () => callAdminApi<OfferProvidersResponse>('get_offer_providers'),
@@ -505,20 +549,48 @@ export const adminApi = {
       params,
     ),
 
+  adjustAdvertiserBalance: (params: {
+    advertiserId: string;
+    amount: number;
+    type: 'credit' | 'deduct';
+    reason: string;
+    idempotencyKey: string;
+  }) =>
+    callAdminApi<AdjustAdvertiserBalanceResponse>('adjust_advertiser_balance', params),
+
+  overrideAdvertiserSubmission: (params: {
+    submissionId: string;
+    decision: 'approved' | 'rejected';
+    reason: string;
+  }) =>
+    callAdminApi<OverrideAdvertiserSubmissionResponse>(
+      'override_advertiser_submission',
+      params,
+    ),
+
   // J. Fraud Radar & IP Risk Cache
   getFraudRadar: () => callAdminApi<FraudRadarResponse>('get_fraud_radar', {}),
 
   suspendFraudCluster: (params: { userIds: string[]; reason: string }) =>
     callAdminApi<SuspendFraudClusterResponse>('suspend_fraud_cluster', params),
 
-  cascadeFreezeAdvertiser: (params: { advertiserId: string; reason: string }) =>
-    callAdminApi<CascadeFreezeAdvertiserResponse>('cascade_freeze_advertiser', params),
+  cascadeFreezeAdvertiser: (params: {
+    advertiserId: string;
+    reason: string;
+    freeze?: boolean;
+    alsoSuspendLinkedUser?: boolean;
+  }) => callAdminApi<CascadeFreezeAdvertiserResponse>('cascade_freeze_advertiser', params),
 
   clearIpRiskCache: (params?: { ipHash?: string; clearExpiredOnly?: boolean }) =>
     callAdminApi<ClearIpRiskCacheResponse>('clear_ip_risk_cache', params ?? {}),
 
-  exportAdminReport: (params: { reportType: string; format?: 'json' | 'csv' }) =>
-    callAdminApi<ExportAdminReportResponse>('export_admin_report', params),
+  exportAdminReport: (params: {
+    reportType: AdminReportType;
+    status?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    limit?: number;
+  }) => callAdminApi<ExportAdminReportResponse>('export_admin_report', params),
 
   // K. Entity Traceability & Internal Admin Notes
   getEntityTimeline: (params: {

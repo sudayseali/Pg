@@ -30,6 +30,7 @@ import {
   type IntegrationHealthInput,
 } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
+import { MfaEnrollmentCard } from '../components/auth/MfaEnrollmentCard';
 import { AdvertiserDepositGatewaysCard } from '../components/advertisers/AdvertiserDepositGatewaysCard';
 import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
@@ -44,6 +45,7 @@ import type {
 const STRUCTURED_SETTING_KEYS = new Set([
   'payout_config',
   'referral_config',
+  'offerwall_commission_config',
   'daily_checkin_config',
   'maintenance_mode',
   'anti_fraud_config',
@@ -501,9 +503,13 @@ export function SettingsPage() {
     }
 
     if (item.key === 'referral_config') {
+      const commissionBasis =
+        typeof obj.commission_basis === 'string' && obj.commission_basis.trim()
+          ? obj.commission_basis
+          : 'payvora_profit';
       return (
-        <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-800 bg-[#060913] p-4 text-xs sm:grid-cols-2">
-          <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-800 bg-[#0B1120] px-3 py-2">
+        <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-800 bg-[#060913] p-4 text-xs sm:grid-cols-3">
+          <label className="flex cursor-pointer items-center justify-between self-end rounded-lg border border-slate-800 bg-[#0B1120] px-3 py-2">
             <span className="font-medium text-slate-200">Worker Referral Program Active</span>
             <input
               type="checkbox"
@@ -513,10 +519,7 @@ export function SettingsPage() {
             />
           </label>
           <div>
-            <label
-              htmlFor="set-ref-comm"
-              className="mb-1 block font-medium text-slate-300"
-            >
+            <label htmlFor="set-ref-comm" className="mb-1 block font-medium text-slate-300">
               Worker Referral Commission (%)
             </label>
             <input
@@ -536,7 +539,99 @@ export function SettingsPage() {
               className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
             />
             <p className="mt-1 text-[11px] text-slate-400">
-              Worker / Offerwall earnings bonus · Eq: {formatCoins(usdToCoins(Number(obj.reward_usd ?? 0)))}
+              Applied automatically on qualifying worker earnings.
+            </p>
+          </div>
+          <div>
+            <label htmlFor="set-ref-basis" className="mb-1 block font-medium text-slate-300">
+              Commission Basis
+            </label>
+            <select
+              id="set-ref-basis"
+              value={commissionBasis}
+              onChange={(e) => updateStructuredField(item.key, 'commission_basis', e.target.value)}
+              className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 text-xs text-slate-100"
+            >
+              <option value="payvora_profit">Payvora Profit (Net Margin)</option>
+              <option value="user_reward">Worker Reward</option>
+            </select>
+          </div>
+        </div>
+      );
+    }
+
+    if (item.key === 'offerwall_commission_config') {
+      const sharePct = Number(obj.default_user_share_percent ?? 70);
+      const minReward = Number(obj.min_user_reward_usd ?? 0.001);
+      const maxReward = Number(obj.max_user_reward_usd ?? 500);
+      return (
+        <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-800 bg-[#060913] p-4 text-xs sm:grid-cols-3">
+          <div>
+            <label htmlFor="set-ow-share" className="mb-1 block font-medium text-slate-300">
+              Default User Share (%)
+            </label>
+            <input
+              id="set-ow-share"
+              type="number"
+              min="10"
+              max="100"
+              step="1"
+              value={Number.isFinite(sharePct) ? sharePct : 70}
+              onChange={(e) => {
+                const parsed = Number.parseFloat(e.target.value);
+                const clamped = Number.isFinite(parsed)
+                  ? Math.min(100, Math.max(10, parsed))
+                  : 10;
+                updateStructuredField(item.key, 'default_user_share_percent', clamped);
+              }}
+              className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+            />
+            <p className="mt-1 text-[11px] text-slate-400">Allowed: 10% – 100%</p>
+          </div>
+          <div>
+            <label htmlFor="set-ow-min" className="mb-1 block font-medium text-slate-300">
+              Min User Reward (USD)
+            </label>
+            <input
+              id="set-ow-min"
+              type="number"
+              min="0"
+              step="0.001"
+              value={Number.isFinite(minReward) ? minReward : 0}
+              onChange={(e) =>
+                updateStructuredField(
+                  item.key,
+                  'min_user_reward_usd',
+                  Number.parseFloat(e.target.value) || 0,
+                )
+              }
+              className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+            />
+            <p className="mt-1 text-[11px] text-slate-400">
+              Eq: {formatCoins(usdToCoins(Number.isFinite(minReward) ? minReward : 0))}
+            </p>
+          </div>
+          <div>
+            <label htmlFor="set-ow-max" className="mb-1 block font-medium text-slate-300">
+              Max User Reward (USD)
+            </label>
+            <input
+              id="set-ow-max"
+              type="number"
+              min="0.01"
+              step="1"
+              value={Number.isFinite(maxReward) ? maxReward : 500}
+              onChange={(e) =>
+                updateStructuredField(
+                  item.key,
+                  'max_user_reward_usd',
+                  Number.parseFloat(e.target.value) || 0,
+                )
+              }
+              className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+            />
+            <p className="mt-1 text-[11px] text-slate-400">
+              Eq: {formatCoins(usdToCoins(Number.isFinite(maxReward) ? maxReward : 0))}
             </p>
           </div>
         </div>
@@ -653,12 +748,12 @@ export function SettingsPage() {
                 id="set-af-maxwd"
                 type="number"
                 min="1"
-                max="20"
+                max="50"
                 value={Number(obj.max_daily_withdrawals ?? 3)}
                 onChange={(e) => {
                   const parsed = Number.parseInt(e.target.value, 10);
                   const clamped = Number.isFinite(parsed)
-                    ? Math.min(20, Math.max(1, parsed))
+                    ? Math.min(50, Math.max(1, parsed))
                     : 1;
                   updateStructuredField(item.key, 'max_daily_withdrawals', clamped);
                 }}
@@ -1320,6 +1415,9 @@ export function SettingsPage() {
           void loadSettings();
         }}
       />
+
+      {/* Two-Factor Authentication Enrollment */}
+      <MfaEnrollmentCard />
 
       <div className="fintech-card overflow-hidden rounded-xl">
         {loading ? (

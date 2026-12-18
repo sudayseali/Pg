@@ -7,6 +7,8 @@ import { hasPermission } from '../lib/rbac';
 import {
   buildCsvContent,
   formatDateTime,
+  formatNumber,
+  formatServerReportToCsv,
   formatUsd,
   triggerCsvDownload,
   truncateMiddle,
@@ -42,6 +44,7 @@ export function WithdrawalsPage() {
   const [rejectReason, setRejectReason] = useState('');
   const [rejectError, setRejectError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [exportingServer, setExportingServer] = useState(false);
 
   const permitted = hasPermission(admin?.role, 'manage_withdrawals');
 
@@ -184,6 +187,34 @@ export function WithdrawalsPage() {
     triggerCsvDownload(`payvora-withdrawals-${statusFilter}-page-${page}.csv`, csv);
   }
 
+  async function handleExportServerReport() {
+    if (exportingServer) return;
+    setExportingServer(true);
+    try {
+      const res = await adminApi.exportAdminReport({
+        reportType: 'withdrawals',
+        status: statusFilter === 'all' ? undefined : statusFilter,
+        limit: 2000,
+      });
+      const { csv, rowCount } = formatServerReportToCsv(res);
+      const stamp = new Date().toISOString().slice(0, 10);
+      triggerCsvDownload(`payvora-withdrawals-full-${statusFilter}-${stamp}.csv`, csv);
+      pushToast({
+        variant: 'success',
+        title: 'Full withdrawals report exported',
+        description: `Exported ${formatNumber(res.count ?? rowCount)} withdrawal record(s).`,
+      });
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Server report export failed',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setExportingServer(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -224,7 +255,17 @@ export function WithdrawalsPage() {
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-700 bg-[#0B1120] px-3.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
           >
             <Download className="h-3.5 w-3.5" />
-            <span>Export CSV</span>
+            <span>Export Page CSV</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={exportingServer}
+            onClick={() => void handleExportServerReport()}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-blue-500/40 bg-blue-500/10 px-3.5 text-xs font-semibold text-blue-200 transition-colors hover:bg-blue-500/20 disabled:opacity-50 whitespace-nowrap"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>{exportingServer ? 'Exporting...' : 'Export Full Report (Server)'}</span>
           </button>
         </div>
       </div>

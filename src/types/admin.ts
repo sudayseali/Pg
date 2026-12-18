@@ -148,8 +148,13 @@ export interface AppUser {
   balance?: number;
   wallet_balance?: number;
   total_earned?: number;
-  status: 'active' | 'suspended';
+  status: 'active' | 'suspended' | 'under_review' | string;
   suspension_reason?: string | null;
+  suspension_type?: 'temporary' | 'permanent' | 'under_review' | string | null;
+  suspension_case_id?: string | null;
+  suspended_until?: string | null;
+  suspension_appeal_allowed?: boolean | null;
+  suspension_notes?: string | null;
   referral_code?: string | null;
   referred_by?: string | null;
   created_at: string;
@@ -541,6 +546,7 @@ export interface SupportMessage {
   username?: string | null;
   first_name?: string | null;
   last_name?: string | null;
+  case_id?: string | null;
   category: string;
   subject: string;
   message: string;
@@ -1037,8 +1043,10 @@ export interface SuspendFraudClusterResponse {
 
 export interface CascadeFreezeAdvertiserResponse {
   advertiser?: AdvertiserRecord;
+  frozen?: boolean;
   pausedCampaignsCount?: number;
   suspendedCampaignsCount?: number;
+  linkedUserSuspended?: boolean;
   message?: string;
 }
 
@@ -1047,13 +1055,76 @@ export interface ClearIpRiskCacheResponse {
   message?: string;
 }
 
+export type AdminReportType =
+  | 'withdrawals'
+  | 'transactions'
+  | 'advertiser_ledger'
+  | 'audit_logs'
+  | 'fraud_intelligence';
+
 export interface ExportAdminReportResponse {
-  reportType?: string;
+  reportType?: AdminReportType | string;
+  exportedAt?: string;
   generatedAt?: string;
+  count?: number;
+  rows?: Record<string, unknown>[];
+  intelligence?: Record<string, unknown>;
   csv?: string;
   data?: unknown;
   summary?: unknown;
   [key: string]: unknown;
+}
+
+export interface AdjustAdvertiserBalanceResponse {
+  success?: boolean;
+  available_balance?: number;
+  wallet?: AdvertiserWallet;
+  ledgerEntry?: AdvertiserLedgerEntry;
+  message?: string;
+}
+
+export interface OverrideAdvertiserSubmissionResponse {
+  success?: boolean;
+  submission?: AdvertiserSubmissionRecord;
+  review?: AdvertiserReviewLog;
+  message?: string;
+}
+
+export interface BatchRejectSkippedItem {
+  id: string;
+  reason: string;
+}
+
+export interface BatchRejectSubmissionsResponse {
+  rejectedCount: number;
+  rejectedIds: string[];
+  skippedCount: number;
+  skipped: BatchRejectSkippedItem[];
+}
+
+export interface UserChannelVerificationResult {
+  isMember: boolean;
+  status?: string;
+  error?: string;
+}
+
+export interface UserTaskChannelVerificationItem {
+  submissionId: string;
+  taskId: string;
+  taskTitle: string;
+  chatId: string;
+  submittedAt: string;
+  isMember: boolean;
+  status?: string;
+  error?: string;
+}
+
+export interface VerifyUserChannelStatusResponse {
+  userId: string;
+  telegramId: number | string;
+  requiredChannel: UserChannelVerificationResult;
+  taskChannels: UserTaskChannelVerificationItem[];
+  checkedAt: string;
 }
 
 // ==========================================

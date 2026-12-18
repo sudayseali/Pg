@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   Bot,
   CheckCircle2,
   Clock,
+  ExternalLink,
   Inbox,
   Megaphone,
   MessageSquare,
@@ -45,6 +47,7 @@ const STATUS_TABS: { value: StatusFilter; label: string }[] = [
 
 const DEFAULT_CATEGORIES: { value: string; label: string }[] = [
   { value: 'general', label: 'General' },
+  { value: 'appeal', label: 'Appeals' },
   { value: 'withdrawal', label: 'Withdrawals' },
   { value: 'tasks', label: 'Tasks' },
   { value: 'offers', label: 'Offers' },
@@ -877,7 +880,7 @@ export function SupportPage() {
                         setPage(1);
                       }
                     }}
-                    placeholder="Search user, TG ID, subject..."
+                    placeholder="Search user, TG ID, #PV-..., subject..."
                     className="h-9 w-56 rounded-lg border border-slate-800 bg-[#060913] pl-8 pr-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
                   />
                 </div>
@@ -947,6 +950,11 @@ export function SupportPage() {
                               <span className="rounded border border-slate-700/80 bg-[#060913] px-2 py-0.5 text-[11px] font-medium text-slate-300">
                                 {formatSupportCategoryLabel(msg.category)}
                               </span>
+                              {msg.case_id ? (
+                                <span className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-300">
+                                  {msg.case_id.startsWith('#') ? msg.case_id : `#${msg.case_id}`}
+                                </span>
+                              ) : null}
                               <p className="truncate text-sm font-medium text-slate-200">
                                 {msg.subject || 'Support Inquiry'}
                               </p>
@@ -1023,6 +1031,13 @@ export function SupportPage() {
                         <span className="rounded border border-slate-700/80 bg-[#060913] px-2 py-0.5 text-[11px] font-medium text-slate-300">
                           {formatSupportCategoryLabel(selectedMsg.category)}
                         </span>
+                        {selectedMsg.case_id ? (
+                          <span className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-300">
+                            {selectedMsg.case_id.startsWith('#')
+                              ? selectedMsg.case_id
+                              : `#${selectedMsg.case_id}`}
+                          </span>
+                        ) : null}
                         <StatusBadge status={selectedMsg.status} />
                       </div>
                       <h2 className="mt-2 text-base font-semibold text-slate-100">
@@ -1050,13 +1065,25 @@ export function SupportPage() {
 
                   {/* Sender Identity Card */}
                   <div className="rounded-lg border border-slate-800 bg-[#060913] p-3.5 text-xs">
-                    <div className="flex items-center gap-2 text-slate-300">
-                      <User className="h-3.5 w-3.5 text-sky-400" />
-                      <span className="font-semibold text-slate-100">
-                        {selectedSender.primaryName}
-                      </span>
-                      {selectedSender.handle && selectedSender.handle !== selectedSender.primaryName ? (
-                        <span className="font-mono text-sky-400">{selectedSender.handle}</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-slate-300">
+                        <User className="h-3.5 w-3.5 text-sky-400" />
+                        <span className="font-semibold text-slate-100">
+                          {selectedSender.primaryName}
+                        </span>
+                        {selectedSender.handle && selectedSender.handle !== selectedSender.primaryName ? (
+                          <span className="font-mono text-sky-400">{selectedSender.handle}</span>
+                        ) : null}
+                      </div>
+
+                      {selectedSender.telegramId || selectedMsg.user_id ? (
+                        <Link
+                          to={`/users?q=${encodeURIComponent(selectedSender.telegramId ?? selectedMsg.user_id ?? '')}`}
+                          className="inline-flex items-center gap-1 rounded border border-blue-500/35 bg-blue-500/10 px-2 py-1 text-[11px] font-medium text-sky-300 hover:bg-blue-500/20"
+                        >
+                          <span>Open in Users</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </Link>
                       ) : null}
                     </div>
                     <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-slate-400">

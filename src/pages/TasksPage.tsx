@@ -33,12 +33,14 @@ import {
   isAdvertiserTask,
   isImageUrl,
   isSafeHttpUrl,
+  MAX_BATCH_REJECT_IDS,
   normalizeTaskCategory,
   parseAllowedCountriesInput,
   parseAutoTelegramProof,
   parseJobLengthMinutes,
   TASK_CATEGORIES,
   type TaskCategoryOption,
+  validateBatchRejectSelection,
   validateTelegramChatId,
 } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
@@ -179,6 +181,11 @@ export function TasksPage() {
   const [reviewComment, setReviewComment] = useState('');
   const [reviewing, setReviewing] = useState(false);
   const [brokenImgIds, setBrokenImgIds] = useState<Record<string, boolean>>({});
+  const [selectedBatchIds, setSelectedBatchIds] = useState<string[]>([]);
+  const [batchRejectOpen, setBatchRejectOpen] = useState(false);
+  const [batchRejectReason, setBatchRejectReason] = useState('');
+  const [batchRejectError, setBatchRejectError] = useState<string | null>(null);
+  const [batchRejecting, setBatchRejecting] = useState(false);
 
   const loadTasks = useCallback(async () => {
     if (!canManageTasks) return;
@@ -232,6 +239,11 @@ export function TasksPage() {
       const list = res.submissions ?? [];
       setSubmissions(list);
       setSubTotal(res.total ?? 0);
+      setSelectedBatchIds((prev) =>
+        prev.filter((id) =>
+          list.some((s) => s.id === id && s.status === 'pending' && !isAdvertiserTask(s.task)),
+        ),
+      );
       if (list.length > 0) {
         setSelectedSub((prev) => list.find((s) => s.id === prev?.id) ?? list[0]);
       } else {
@@ -291,12 +303,12 @@ export function TasksPage() {
     if (
       subTab !== 'submissions' ||
       !canReviewSubmissions ||
-      !selectedSub ||
-      selectedSub.status !== 'pending' ||
-      isAdvertiserTask(selectedSub.task) ||
+      submissions.length === 0 ||
       createOpen ||
       Boolean(editTarget) ||
-      Boolean(deleteTarget)
+      Boolean(deleteTarget) ||
+      Boolean(detailTask) ||
+      batchRejectOpen
     ) {
       return;
     }
@@ -313,13 +325,44 @@ export function TasksPage() {
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const currentIdx = selectedSub
+          ? submissions.findIndex((item) => item.id === selectedSub.id)
+          : -1;
+        const nextIdx =
+          e.key === 'ArrowDown'
+            ? currentIdx < 0
+              ? 0
+              : Math.min(submissions.length - 1, currentIdx + 1)
+            : currentIdx <= 0
+              ? 0
+              : currentIdx - 1;
+        const nextSub = submissions[nextIdx];
+        if (nextSub && nextSub.id !== selectedSub?.id) {
+          setSelectedSub(nextSub);
+          setReviewComment('');
+        }
+        return;
+      }
+
+      if (
+        !selectedSub ||
+        selectedSub.status !== 'pending' ||
+        isAdvertiserTask(selectedSub.task)
+      ) {
+        return;
+      }
+
       const key = e.key.toLowerCase();
       if (key === 'a') {
         e.preventDefault();
         void submitReviewDecision('approved');
       } else if (key === 'r') {
         e.preventDefault();
-        void submitReviewDecision('rejected');
+        const inputEl = document.getElementById('submission-comment') as HTMLTextAreaElement | null;
+        inputEl?.focus();
       }
     }
 
@@ -328,10 +371,13 @@ export function TasksPage() {
   }, [
     subTab,
     canReviewSubmissions,
+    submissions,
     selectedSub,
     createOpen,
     editTarget,
     deleteTarget,
+    detailTask,
+    batchRejectOpen,
     submitReviewDecision,
   ]);
 
@@ -648,6 +694,64 @@ export function TasksPage() {
 
   async function handleReview(decision: 'approved' | 'rejected') {
     await submitReviewDecision(decision);
+  }
+
+  function toggleBatchSelection(submissionId: string) {
+    setSelectedBatchIds((prev) => {
+      if (prev.includes(submissionId)) {
+        return prev.filter((id) => id !== submissionId);
+      }
+      if (prev.length >= MAX_BATCH_REJECT_IDS) {
+        pushToast({
+          variant: 'info',
+          title: `Batch limit reached (${MAX_BATCH_REJECT_IDS})`,
+          description: `You can reject up to ${MAX_BATCH_REJECT_IDS} pending platform submissions at a time.`,
+        });
+        return prev;
+      }
+      return [...prev, submissionId];
+    });
+  }
+
+  async function handleBatchReject(e: React.FormEvent) {
+    e.preventDefault();
+    if (batchRejecting) return;
+    const validation = validateBatchRejectSelection(selectedBatchIds, batchRejectReason);
+    if (!validation.valid) {
+      setBatchRejectError(validation.error ?? 'Invalid batch rejection request.');
+      return;
+    }
+
+    setBatchRejectError(null);
+    setBatchRejecting(true);
+    try {
+      const res = await adminApi.batchRejectSubmissions({
+        submissionIds: selectedBatchIds,
+        reason: batchRejectReason.trim(),
+      });
+      pushToast({
+        variant: 'success',
+        title: `Rejected ${res.rejectedCount} submission(s)`,
+        description:
+          res.skippedCount > 0
+            ? `${res.skippedCount} skipped (non-pending or advertiser escrow protected).`
+            : 'Users notified via Telegram.',
+      });
+      setBatchRejectOpen(false);
+      setBatchRejectReason('');
+      setSelectedBatchIds([]);
+      await Promise.all([loadSubmissions(), refreshAdminData()]);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Batch rejection failed.';
+      setBatchRejectError(message);
+      pushToast({
+        variant: 'error',
+        title: 'Batch rejection failed',
+        description: message,
+      });
+    } finally {
+      setBatchRejecting(false);
+    }
   }
 
   const autoProof = parseAutoTelegramProof(selectedSub?.proof_text ?? selectedSub?.proof_data);
@@ -1015,7 +1119,7 @@ export function TasksPage() {
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0B1120] p-1">
               {(['pending', 'approved', 'rejected', 'all'] as SubmissionFilter[]).map((f) => (
                 <button
@@ -1024,6 +1128,7 @@ export function TasksPage() {
                   onClick={() => {
                     setSubFilter(f);
                     setSubPage(1);
+                    setSelectedBatchIds([]);
                   }}
                   className={`rounded-md px-3 py-1.5 text-xs font-medium capitalize transition-colors ${
                     subFilter === f
@@ -1035,6 +1140,32 @@ export function TasksPage() {
                 </button>
               ))}
             </div>
+
+            {selectedBatchIds.length > 0 ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedBatchIds([])}
+                  className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
+                >
+                  Clear Selection
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBatchRejectError(null);
+                    setBatchRejectReason('');
+                    setBatchRejectOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/15 px-3.5 py-1.5 text-xs font-semibold text-red-200 transition-colors hover:bg-red-500/25"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>
+                    Batch Reject Selected ({selectedBatchIds.length}/{MAX_BATCH_REJECT_IDS})
+                  </span>
+                </button>
+              </div>
+            ) : null}
           </div>
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -1060,52 +1191,71 @@ export function TasksPage() {
                       sub.task?.reward_coins ??
                       Math.round(Number(sub.task_reward ?? sub.task?.reward ?? 0) * 1000);
                     const isAdvSub = isAdvertiserTask(sub.task);
+                    const canBatchSelect = !isAdvSub && sub.status === 'pending';
+                    const isBatchChecked = selectedBatchIds.includes(sub.id);
 
                     return (
-                      <button
+                      <div
                         key={sub.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedSub(sub);
-                          setReviewComment('');
-                        }}
-                        className={`flex w-full items-center justify-between gap-4 px-5 py-3.5 text-left transition-colors ${
+                        className={`flex w-full items-center gap-3 px-4 py-3.5 transition-colors ${
                           isSelected ? 'bg-blue-600/10' : 'hover:bg-slate-800/40'
                         }`}
                       >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="truncate text-sm font-medium text-slate-100">{taskTitle}</p>
-                            {isAdvSub ? (
-                              <span className="inline-flex items-center rounded border border-indigo-500/35 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-300 whitespace-nowrap">
-                                Advertiser Task
-                              </span>
-                            ) : null}
-                            {sub.is_duplicate_proof ? (
-                              <span className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 whitespace-nowrap">
-                                <AlertTriangle className="h-2.5 w-2.5" aria-hidden="true" />
-                                <span>
-                                  Reused Screenshot (×{sub.duplicate_hash_count ?? 2})
+                        {canBatchSelect ? (
+                          <input
+                            type="checkbox"
+                            checked={isBatchChecked}
+                            onChange={() => toggleBatchSelection(sub.id)}
+                            aria-label={`Select submission ${taskTitle} for batch rejection`}
+                            className="h-4 w-4 shrink-0 cursor-pointer accent-red-500"
+                          />
+                        ) : (
+                          <span className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedSub(sub);
+                            setReviewComment('');
+                          }}
+                          className="flex min-w-0 flex-1 items-center justify-between gap-4 text-left"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="truncate text-sm font-medium text-slate-100">
+                                {taskTitle}
+                              </p>
+                              {isAdvSub ? (
+                                <span className="inline-flex items-center rounded border border-indigo-500/35 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-300 whitespace-nowrap">
+                                  Advertiser Task
                                 </span>
-                              </span>
-                            ) : null}
+                              ) : null}
+                              {sub.is_duplicate_proof ? (
+                                <span className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 whitespace-nowrap">
+                                  <AlertTriangle className="h-2.5 w-2.5" aria-hidden="true" />
+                                  <span>
+                                    Reused Screenshot (×{sub.duplicate_hash_count ?? 2})
+                                  </span>
+                                </span>
+                              ) : null}
+                            </div>
+                            <p className="mt-0.5 text-xs text-slate-400">
+                              {userLabel} · {formatDateTime(sub.submitted_at ?? sub.created_at)}
+                              {sub.proof_hash ? (
+                                <span className="ml-2 font-mono text-[10px] text-slate-500">
+                                  #{sub.proof_hash.slice(0, 12)}
+                                </span>
+                              ) : null}
+                            </p>
                           </div>
-                          <p className="mt-0.5 text-xs text-slate-400">
-                            {userLabel} · {formatDateTime(sub.submitted_at ?? sub.created_at)}
-                            {sub.proof_hash ? (
-                              <span className="ml-2 font-mono text-[10px] text-slate-500">
-                                #{sub.proof_hash.slice(0, 12)}
-                              </span>
-                            ) : null}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-3 shrink-0">
-                          <span className="font-mono text-xs font-semibold tabular-nums text-emerald-400">
-                            {formatCoins(rewardCoins)}
-                          </span>
-                          <StatusBadge status={sub.status} />
-                        </div>
-                      </button>
+                          <div className="flex items-center gap-3 shrink-0">
+                            <span className="font-mono text-xs font-semibold tabular-nums text-emerald-400">
+                              {formatCoins(rewardCoins)}
+                            </span>
+                            <StatusBadge status={sub.status} />
+                          </div>
+                        </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -1314,7 +1464,8 @@ export function TasksPage() {
                       </div>
                       <p className="text-center font-mono text-[11px] text-slate-500">
                         Keyboard shortcuts: <span className="text-slate-300">A</span> Approve ·{' '}
-                        <span className="text-slate-300">R</span> Reject
+                        <span className="text-slate-300">R</span> Focus Note ·{' '}
+                        <span className="text-slate-300">&uarr;/&darr;</span> Navigate
                       </p>
                     </div>
                   ) : selectedSub.admin_comment ? (
@@ -2091,6 +2242,74 @@ export function TasksPage() {
             ) : null}
           </div>
         ) : null}
+      </Modal>
+
+      {/* Batch Reject Pending Platform Submissions Modal */}
+      <Modal
+        open={batchRejectOpen}
+        title="Batch Reject Platform Submissions"
+        subtitle={`Rejecting ${selectedBatchIds.length} selected pending platform submission(s) (max ${MAX_BATCH_REJECT_IDS}).`}
+        onClose={() => {
+          if (!batchRejecting) {
+            setBatchRejectOpen(false);
+            setBatchRejectError(null);
+          }
+        }}
+        busy={batchRejecting}
+      >
+        <form onSubmit={(e) => void handleBatchReject(e)} className="space-y-4">
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+            Only pending platform-task submissions are rejected here. Advertiser-funded escrow
+            submissions are strictly protected and skipped automatically.
+          </div>
+
+          <div>
+            <label
+              htmlFor="batch-reject-reason"
+              className="mb-1.5 block text-xs font-medium text-slate-300"
+            >
+              Rejection Reason (Minimum 3 characters) <span className="text-red-400">*</span>
+            </label>
+            <textarea
+              id="batch-reject-reason"
+              required
+              rows={3}
+              value={batchRejectReason}
+              onChange={(e) => {
+                setBatchRejectReason(e.target.value);
+                if (batchRejectError) setBatchRejectError(null);
+              }}
+              placeholder="Duplicate or invalid proof screenshot submitted."
+              className="w-full rounded-lg border border-slate-800 bg-[#060913] p-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-red-500 focus:outline-none"
+            />
+            {batchRejectError ? (
+              <p className="mt-1.5 text-xs text-red-400">{batchRejectError}</p>
+            ) : null}
+          </div>
+
+          <div className="flex justify-end gap-3 pt-2">
+            <button
+              type="button"
+              disabled={batchRejecting}
+              onClick={() => {
+                setBatchRejectOpen(false);
+                setBatchRejectError(null);
+              }}
+              className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={batchRejecting}
+              className="rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+            >
+              {batchRejecting
+                ? 'Rejecting...'
+                : `Confirm Reject (${selectedBatchIds.length})`}
+            </button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

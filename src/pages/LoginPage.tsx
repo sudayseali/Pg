@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Eye,
   EyeOff,
+  KeyRound,
   Lock,
   Mail,
   ShieldAlert,
@@ -15,11 +16,23 @@ import { isRejectedTelegramEmail } from '../lib/formatters';
 import { BrandMark } from '../components/ui/BrandMark';
 
 export function LoginPage() {
-  const { admin, authError, loading, signingIn, signIn, clearAuthError } = useAuth();
+  const {
+    admin,
+    authError,
+    loading,
+    signingIn,
+    mfaChallenge,
+    verifyingMfa,
+    signIn,
+    verifyMfaCode,
+    cancelMfaChallenge,
+    clearAuthError,
+  } = useAuth();
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [mfaCode, setMfaCode] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
 
   const configured = isSupabaseConfigured();
@@ -52,6 +65,18 @@ export function LoginPage() {
     }
 
     await signIn(trimmedEmail, password);
+  }
+
+  async function handleMfaSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setLocalError(null);
+    clearAuthError();
+    const cleaned = mfaCode.replace(/\D/g, '');
+    if (cleaned.length !== 6) {
+      setLocalError('Enter the 6-digit code from your authenticator app.');
+      return;
+    }
+    await verifyMfaCode(cleaned);
   }
 
   const displayedError = localError || authError?.message || null;
@@ -131,10 +156,12 @@ export function LoginPage() {
           <div className="fintech-card rounded-2xl p-6 sm:p-8">
             <div className="mb-6">
               <h2 className="text-xl font-semibold tracking-tight text-slate-50">
-                Administrator Sign-In
+                {mfaChallenge ? 'Two-Factor Verification' : 'Administrator Sign-In'}
               </h2>
               <p className="mt-1.5 text-sm text-slate-400">
-                Enter your verified administrator credentials to access the console.
+                {mfaChallenge
+                  ? `Enter the 6-digit authenticator code for ${mfaChallenge.email || 'your account'}.`
+                  : 'Enter your verified administrator credentials to access the console.'}
               </p>
             </div>
 
@@ -155,78 +182,132 @@ export function LoginPage() {
               </div>
             ) : null}
 
-            <form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-4">
-              <div>
-                <label
-                  htmlFor="admin-email"
-                  className="mb-1.5 block text-xs font-medium text-slate-300"
-                >
-                  Administrator Email
-                </label>
-                <div className="relative">
-                  <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-                  <input
-                    id="admin-email"
-                    name="email"
-                    type="email"
-                    autoComplete="email"
-                    value={email}
-                    onChange={(e) => {
-                      setEmail(e.target.value);
-                      if (localError) setLocalError(null);
-                    }}
-                    placeholder="ops@payvora.io"
-                    className="h-11 w-full rounded-lg border border-slate-800 bg-[#060913] pl-10 pr-3.5 text-sm text-slate-100 placeholder:text-slate-600 transition-colors focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="admin-password"
-                  className="mb-1.5 block text-xs font-medium text-slate-300"
-                >
-                  Password
-                </label>
-                <div className="relative">
-                  <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-                  <input
-                    id="admin-password"
-                    name="password"
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(e) => {
-                      setPassword(e.target.value);
-                      if (localError) setLocalError(null);
-                    }}
-                    placeholder="Enter administrator password"
-                    className="h-11 w-full rounded-lg border border-slate-800 bg-[#060913] pl-10 pr-10 text-sm text-slate-100 placeholder:text-slate-600 transition-colors focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-500 transition-colors hover:text-slate-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+            {mfaChallenge ? (
+              <form onSubmit={(e) => void handleMfaSubmit(e)} noValidate className="space-y-4">
+                <div>
+                  <label
+                    htmlFor="admin-mfa-code"
+                    className="mb-1.5 block text-xs font-medium text-slate-300"
                   >
-                    {showPassword ? (
-                      <EyeOff className="h-4 w-4" />
-                    ) : (
-                      <Eye className="h-4 w-4" />
-                    )}
-                  </button>
+                    Authenticator 6-Digit Code
+                  </label>
+                  <div className="relative">
+                    <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                    <input
+                      id="admin-mfa-code"
+                      name="mfaCode"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      autoFocus
+                      value={mfaCode}
+                      onChange={(e) => {
+                        setMfaCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                        if (localError) setLocalError(null);
+                      }}
+                      placeholder="123456"
+                      className="h-11 w-full rounded-lg border border-slate-800 bg-[#060913] pl-10 pr-3.5 font-mono text-base tracking-[0.35em] text-slate-100 placeholder:tracking-normal placeholder:text-slate-600 transition-colors focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/25"
+                    />
+                  </div>
                 </div>
-              </div>
 
-              <button
-                type="submit"
-                disabled={signingIn}
-                className="mt-2 flex h-11 w-full items-center justify-center gap-2 rounded-lg border border-blue-400/20 bg-gradient-to-b from-blue-500 to-blue-600 px-4 text-sm font-semibold text-white shadow-[0_1px_2px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.2)] transition-all hover:from-blue-400 hover:to-blue-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <span>{signingIn ? 'Verifying Credentials...' : 'Sign In to Console'}</span>
-                {!signingIn ? <ArrowRight className="h-4 w-4" /> : null}
-              </button>
-            </form>
+                <button
+                  type="submit"
+                  disabled={verifyingMfa || mfaCode.length !== 6}
+                  className="mt-2 flex h-11 w-full items-center justify-center gap-2 rounded-lg border border-emerald-400/20 bg-gradient-to-b from-emerald-500 to-emerald-600 px-4 text-sm font-semibold text-white shadow-[0_1px_2px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.2)] transition-all hover:from-emerald-400 hover:to-emerald-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <span>{verifyingMfa ? 'Verifying Code...' : 'Verify & Open Console'}</span>
+                  {!verifyingMfa ? <ArrowRight className="h-4 w-4" /> : null}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={verifyingMfa}
+                  onClick={() => {
+                    setMfaCode('');
+                    setLocalError(null);
+                    void cancelMfaChallenge();
+                  }}
+                  className="flex h-10 w-full items-center justify-center rounded-lg border border-slate-700 bg-transparent px-4 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-800"
+                >
+                  Cancel &amp; Use Different Account
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-4">
+                <div>
+                  <label
+                    htmlFor="admin-email"
+                    className="mb-1.5 block text-xs font-medium text-slate-300"
+                  >
+                    Administrator Email
+                  </label>
+                  <div className="relative">
+                    <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                    <input
+                      id="admin-email"
+                      name="email"
+                      type="email"
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        if (localError) setLocalError(null);
+                      }}
+                      placeholder="ops@payvora.io"
+                      className="h-11 w-full rounded-lg border border-slate-800 bg-[#060913] pl-10 pr-3.5 text-sm text-slate-100 placeholder:text-slate-600 transition-colors focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="admin-password"
+                    className="mb-1.5 block text-xs font-medium text-slate-300"
+                  >
+                    Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                    <input
+                      id="admin-password"
+                      name="password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        if (localError) setLocalError(null);
+                      }}
+                      placeholder="Enter administrator password"
+                      className="h-11 w-full rounded-lg border border-slate-800 bg-[#060913] pl-10 pr-10 text-sm text-slate-100 placeholder:text-slate-600 transition-colors focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-500 transition-colors hover:text-slate-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={signingIn}
+                  className="mt-2 flex h-11 w-full items-center justify-center gap-2 rounded-lg border border-blue-400/20 bg-gradient-to-b from-blue-500 to-blue-600 px-4 text-sm font-semibold text-white shadow-[0_1px_2px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.2)] transition-all hover:from-blue-400 hover:to-blue-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <span>{signingIn ? 'Verifying Credentials...' : 'Sign In to Console'}</span>
+                  {!signingIn ? <ArrowRight className="h-4 w-4" /> : null}
+                </button>
+              </form>
+            )}
 
             {!configured ? (
               <div
@@ -237,8 +318,9 @@ export function LoginPage() {
                 <div className="min-w-0 flex-1">
                   <p className="font-medium text-amber-300">Environment Configuration Required</p>
                   <p className="mt-0.5 leading-relaxed text-amber-200/75">
-                    Set <span className="font-mono">VITE_SUPABASE_ANON_KEY</span> in your
-                    environment to enable administrator authentication.
+                    Set <span className="font-mono">VITE_SUPABASE_URL</span> and{' '}
+                    <span className="font-mono">VITE_SUPABASE_ANON_KEY</span> in your environment to
+                    enable administrator authentication.
                   </p>
                 </div>
               </div>

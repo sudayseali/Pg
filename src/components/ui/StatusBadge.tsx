@@ -28,6 +28,7 @@ const STATUS_MAP: Record<string, { label: string; tone: Tone; icon: typeof Check
   open: { label: 'Open', tone: 'amber', icon: AlertTriangle },
   pending_approval: { label: 'Pending Approval', tone: 'amber', icon: Clock },
   pending_review: { label: 'Pending Review', tone: 'amber', icon: Clock },
+  under_review: { label: 'Under Review', tone: 'amber', icon: Clock },
   flagged: { label: 'Flagged', tone: 'amber', icon: AlertTriangle },
   underpaid: { label: 'Underpaid', tone: 'amber', icon: AlertTriangle },
   overpaid: { label: 'Overpaid', tone: 'blue', icon: AlertTriangle },

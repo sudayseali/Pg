@@ -1,10 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, Search, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { adminApi } from '../lib/adminApi';
 import { hasPermission, ROLE_LABELS } from '../lib/rbac';
-import { formatDateTime } from '../lib/formatters';
+import {
+  formatDateTime,
+  formatNumber,
+  formatServerReportToCsv,
+  triggerCsvDownload,
+} from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
 import { Pagination } from '../components/ui/Pagination';
 import { TableSkeleton } from '../components/ui/Skeletons';
@@ -56,6 +61,7 @@ export function AuditLogsPage() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [exportingServer, setExportingServer] = useState(false);
 
   // Filters
   const [searchInput, setSearchInput] = useState('');
@@ -116,15 +122,56 @@ export function AuditLogsPage() {
     setPage(1);
   }
 
+  async function handleExportServerReport() {
+    if (exportingServer) return;
+    setExportingServer(true);
+    try {
+      const res = await adminApi.exportAdminReport({
+        reportType: 'audit_logs',
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
+        limit: 2000,
+      });
+      const { csv, rowCount } = formatServerReportToCsv(res);
+      const stamp = new Date().toISOString().slice(0, 10);
+      triggerCsvDownload(`payvora-audit-logs-${stamp}.csv`, csv);
+      pushToast({
+        variant: 'success',
+        title: 'Audit logs report exported',
+        description: `Exported ${formatNumber(res.count ?? rowCount)} audit log row(s).`,
+      });
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Audit logs export failed',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setExportingServer(false);
+    }
+  }
+
   const hasFilters = Boolean(activeSearch || filterAction || dateFrom || dateTo);
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-100">Immutable Audit Logs</h1>
-        <p className="mt-1 text-sm text-slate-400">
-          Read-only cryptographic trail of all administrative mutations across Payvora.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-100">Immutable Audit Logs</h1>
+          <p className="mt-1 text-sm text-slate-400">
+            Read-only cryptographic trail of all administrative mutations across Payvora.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void handleExportServerReport()}
+          disabled={exportingServer}
+          className="inline-flex h-10 items-center gap-2 rounded-lg border border-blue-500/40 bg-blue-500/10 px-3.5 text-xs font-semibold text-blue-200 transition-colors hover:bg-blue-500/20 disabled:opacity-50"
+        >
+          <Download className="h-3.5 w-3.5" />
+          <span>{exportingServer ? 'Exporting...' : 'Export Full Report (Server)'}</span>
+        </button>
       </div>
 
       {/* Filters Toolbar */}

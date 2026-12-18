@@ -11,6 +11,8 @@ import {
   formatDateTime,
   formatMicroUsd,
   formatNumber,
+  formatServerReportToCsv,
+  triggerCsvDownload,
 } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
 import { StatusBadge } from '../components/ui/StatusBadge';
@@ -62,6 +64,7 @@ export function TransactionsPage() {
   const [transactions, setTransactions] = useState<RecentTransaction[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [exportingServer, setExportingServer] = useState(false);
 
   const loadTransactions = useCallback(async () => {
     if (!permitted) return;
@@ -175,6 +178,34 @@ export function TransactionsPage() {
     });
   }
 
+  async function handleExportServerReport() {
+    if (exportingServer) return;
+    setExportingServer(true);
+    try {
+      const res = await adminApi.exportAdminReport({
+        reportType: 'transactions',
+        status: statusFilter === 'all' ? undefined : statusFilter,
+        limit: 2000,
+      });
+      const { csv, rowCount } = formatServerReportToCsv(res);
+      const stamp = new Date().toISOString().slice(0, 10);
+      triggerCsvDownload(`payvora-transactions-full-${stamp}.csv`, csv);
+      pushToast({
+        variant: 'success',
+        title: 'Full server report exported',
+        description: `Exported ${formatNumber(res.count ?? rowCount)} transaction ledger row(s).`,
+      });
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Server report export failed',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setExportingServer(false);
+    }
+  }
+
   const hasFilters =
     Boolean(activeSearch) ||
     Boolean(activeUserId) ||
@@ -199,15 +230,26 @@ export function TransactionsPage() {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={handleExportCsv}
-          disabled={loading || transactions.length === 0}
-          className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-700 bg-[#0B1120] px-3.5 text-xs font-semibold text-slate-200 transition-colors hover:border-slate-600 hover:bg-slate-800 disabled:opacity-50"
-        >
-          <Download className="h-3.5 w-3.5" />
-          <span>Export CSV</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={loading || transactions.length === 0}
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-700 bg-[#0B1120] px-3.5 text-xs font-semibold text-slate-200 transition-colors hover:border-slate-600 hover:bg-slate-800 disabled:opacity-50"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Export Page CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleExportServerReport()}
+            disabled={exportingServer}
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-blue-500/40 bg-blue-500/10 px-3.5 text-xs font-semibold text-blue-200 transition-colors hover:bg-blue-500/20 disabled:opacity-50"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>{exportingServer ? 'Exporting...' : 'Export Full Report (Server)'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Filters Toolbar */}

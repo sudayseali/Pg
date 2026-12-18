@@ -2,6 +2,7 @@ import type {
   AdvertiserWallet,
   AntiFraudHealthStatus,
   ApiEnvelope,
+  ExportAdminReportResponse,
   PaymentGatewayHealthStatus,
   SecurityAndCronHealthStatus,
   TelegramBotHealthStatus,
@@ -275,6 +276,73 @@ export function triggerCsvDownload(filename: string, csvContent: string): void {
   URL.revokeObjectURL(url);
 }
 
+function stringifyReportCell(val: unknown): string {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+    return String(val);
+  }
+  try {
+    return JSON.stringify(val);
+  } catch {
+    return String(val);
+  }
+}
+
+export function formatServerReportToCsv(res: ExportAdminReportResponse): {
+  csv: string;
+  rowCount: number;
+} {
+  if (Array.isArray(res.rows) && res.rows.length > 0) {
+    const headerSet = new Set<string>();
+    for (const row of res.rows) {
+      if (row && typeof row === 'object') {
+        for (const key of Object.keys(row)) {
+          headerSet.add(key);
+        }
+      }
+    }
+    const headers = Array.from(headerSet);
+    if (headers.length > 0) {
+      const matrix = res.rows.map((row) =>
+        headers.map((h) => stringifyReportCell((row as Record<string, unknown>)[h])),
+      );
+      return { csv: buildCsvContent(headers, matrix), rowCount: res.rows.length };
+    }
+  }
+
+  if (res.intelligence && typeof res.intelligence === 'object') {
+    const rows: unknown[][] = [];
+    for (const [section, payload] of Object.entries(res.intelligence)) {
+      if (Array.isArray(payload)) {
+        if (payload.length === 0) {
+          rows.push([section, 0, 'none', '']);
+        } else {
+          payload.forEach((item, idx) => {
+            rows.push([section, idx + 1, section, stringifyReportCell(item)]);
+          });
+        }
+      } else {
+        rows.push([section, 1, typeof payload, stringifyReportCell(payload)]);
+      }
+    }
+    return {
+      csv: buildCsvContent(['Section', 'Index', 'Type', 'Data'], rows),
+      rowCount: rows.length,
+    };
+  }
+
+  if (typeof res.csv === 'string' && res.csv.trim()) {
+    return { csv: res.csv, rowCount: Math.max(0, res.csv.split('\n').length - 1) };
+  }
+
+  return {
+    csv: buildCsvContent(['ReportType', 'ExportedAt', 'Count'], [
+      [res.reportType ?? 'report', res.exportedAt ?? res.generatedAt ?? '', res.count ?? 0],
+    ]),
+    rowCount: 0,
+  };
+}
+
 export function formatNumber(value: number | string | null | undefined): string {
   const numeric = typeof value === 'string' ? Number.parseFloat(value) : Number(value ?? 0);
   const safe = Number.isFinite(numeric) ? numeric : 0;
@@ -360,6 +428,77 @@ export function validateBalanceAdjustment(
     return { valid: false, error: 'Audit reason must be at least 3 characters.' };
   }
   return { valid: true, amount };
+}
+
+export function validateAdvertiserBalanceAdjustment(
+  amountRaw: string | number,
+  reason: string,
+): { valid: boolean; amount?: number; error?: string } {
+  const amount = typeof amountRaw === 'string' ? Number.parseFloat(amountRaw) : amountRaw;
+  if (!Number.isFinite(amount) || amount < 0.001 || amount > 10000) {
+    return {
+      valid: false,
+      error: 'Advertiser adjustment amount must be between $0.001 and $10,000.00.',
+    };
+  }
+  if (reason.trim().length < 3) {
+    return { valid: false, error: 'Audit reason must be at least 3 characters.' };
+  }
+  return { valid: true, amount };
+}
+
+export const MAX_BATCH_REJECT_IDS = 25;
+
+export function validateBatchRejectSelection(
+  submissionIds: string[],
+  reason: string,
+): { valid: boolean; error?: string } {
+  if (!Array.isArray(submissionIds) || submissionIds.length === 0) {
+    return { valid: false, error: 'Select at least 1 pending platform submission to reject.' };
+  }
+  if (submissionIds.length > MAX_BATCH_REJECT_IDS) {
+    return {
+      valid: false,
+      error: `Batch rejection is capped at ${MAX_BATCH_REJECT_IDS} submissions per request.`,
+    };
+  }
+  if (reason.trim().length < 3) {
+    return { valid: false, error: 'Rejection reason must be at least 3 characters.' };
+  }
+  return { valid: true };
+}
+
+export interface PlatformSolvencyMetrics {
+  treasuryBalanceUsd: number;
+  totalLiabilitiesUsd: number;
+  surplusOrDeficitUsd: number;
+  isSolvent: boolean;
+  coveragePercent: number;
+}
+
+export function computePlatformSolvency(params: {
+  treasuryBalanceUsd: number;
+  userLiabilityUsd: number;
+  pendingWithdrawalsUsd: number;
+  advertiserEscrowAvailableUsd: number;
+  advertiserEscrowReservedUsd: number;
+}): PlatformSolvencyMetrics {
+  const treasury = Math.max(0, Number.isFinite(params.treasuryBalanceUsd) ? params.treasuryBalanceUsd : 0);
+  const liabilities =
+    Math.max(0, Number(params.userLiabilityUsd) || 0) +
+    Math.max(0, Number(params.pendingWithdrawalsUsd) || 0) +
+    Math.max(0, Number(params.advertiserEscrowAvailableUsd) || 0) +
+    Math.max(0, Number(params.advertiserEscrowReservedUsd) || 0);
+  const surplusOrDeficitUsd = Number((treasury - liabilities).toFixed(6));
+  const coveragePercent =
+    liabilities <= 0 ? 100 : Number(((treasury / liabilities) * 100).toFixed(2));
+  return {
+    treasuryBalanceUsd: treasury,
+    totalLiabilitiesUsd: Number(liabilities.toFixed(6)),
+    surplusOrDeficitUsd,
+    isSolvent: treasury + 1e-6 >= liabilities,
+    coveragePercent,
+  };
 }
 
 export function generateIdempotencyKey(prefix = 'bal'): string {
@@ -504,15 +643,40 @@ export function parseAutoTelegramProof(
   };
 }
 
-export const TASK_CATEGORIES = ['Social', 'Reviews', 'Apps', 'Sign Up', 'Other'] as const;
+export const TASK_CATEGORIES = [
+  'Social',
+  'Reviews',
+  'Apps',
+  'Sign Up',
+  'YouTube',
+  'TikTok',
+  'Instagram',
+  'Facebook',
+  'LinkedIn',
+  'Reddit',
+  'X (Twitter)',
+  'Telegram',
+  'Other',
+] as const;
 export type TaskCategoryOption = (typeof TASK_CATEGORIES)[number];
 
 export function normalizeTaskCategory(category: string | null | undefined): TaskCategoryOption {
-  const clean = (category ?? '').trim().toLowerCase().replace(/[_-]+/g, ' ');
+  const raw = (category ?? '').trim().toLowerCase();
+  const clean = raw.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
   if (clean === 'social') return 'Social';
   if (clean === 'reviews' || clean === 'review') return 'Reviews';
   if (clean === 'apps' || clean === 'app') return 'Apps';
   if (clean === 'sign up' || clean === 'signup') return 'Sign Up';
+  if (clean === 'youtube' || clean === 'yt') return 'YouTube';
+  if (clean === 'tiktok' || clean === 'tik tok') return 'TikTok';
+  if (clean === 'instagram' || clean === 'ig') return 'Instagram';
+  if (clean === 'facebook' || clean === 'fb') return 'Facebook';
+  if (clean === 'linkedin') return 'LinkedIn';
+  if (clean === 'reddit') return 'Reddit';
+  if (clean === 'x' || clean === 'twitter' || clean === 'x (twitter)' || clean === 'x twitter') {
+    return 'X (Twitter)';
+  }
+  if (clean === 'telegram' || clean === 'tg') return 'Telegram';
   return 'Other';
 }
 
