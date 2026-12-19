@@ -120,6 +120,7 @@ async function executeAdminFetch<T>(
 export async function callAdminApi<T>(
   action: string,
   payload: Record<string, unknown> = {},
+  accessTokenOverride?: string,
 ): Promise<T> {
   if (!isSupabaseConfigured()) {
     throw new StructuredApiError(
@@ -129,23 +130,34 @@ export async function callAdminApi<T>(
     );
   }
 
-  const {
-    data: { session },
-    error: sessionError,
-  } = await supabase.auth.getSession();
+  const overrideToken = accessTokenOverride?.trim() || undefined;
+  let accessToken = overrideToken;
 
-  if (sessionError || !session?.access_token) {
-    if (unauthorizedHandler) unauthorizedHandler();
-    throw new StructuredApiError(
-      'Your administrator session has expired. Please sign in again.',
-      'INVALID_TOKEN',
-      401,
-    );
+  if (!accessToken) {
+    const {
+      data: { session },
+      error: sessionError,
+    } = await supabase.auth.getSession();
+
+    if (sessionError || !session?.access_token) {
+      if (unauthorizedHandler) unauthorizedHandler();
+      throw new StructuredApiError(
+        'Your administrator session has expired. Please sign in again.',
+        'INVALID_TOKEN',
+        401,
+      );
+    }
+
+    accessToken = session.access_token;
   }
 
-  const initial = await executeAdminFetch<T>(action, payload, session.access_token);
+  const initial = await executeAdminFetch<T>(action, payload, accessToken);
   if (!initial.error && initial.data !== undefined) {
     return initial.data;
+  }
+
+  if (initial.error?.code === 'FORBIDDEN_MFA_REQUIRED') {
+    throw initial.error;
   }
 
   const isInitialUnauthorized =
@@ -166,6 +178,10 @@ export async function callAdminApi<T>(
     return retried.data;
   }
 
+  if (retried.error?.code === 'FORBIDDEN_MFA_REQUIRED') {
+    throw retried.error;
+  }
+
   if (
     retried.status === 401 ||
     retried.error?.code === 'INVALID_TOKEN' ||
@@ -180,8 +196,8 @@ export async function callAdminApi<T>(
 
 export const adminApi = {
   // A. Dashboard Overview
-  getAdminData: (params?: { days?: 7 | 14 | 30 }) =>
-    callAdminApi<GetAdminDataResponse>('get_admin_data', params ?? {}),
+  getAdminData: (params?: { days?: 7 | 14 | 30 }, accessTokenOverride?: string) =>
+    callAdminApi<GetAdminDataResponse>('get_admin_data', params ?? {}, accessTokenOverride),
   getDashboardStats: () => callAdminApi<GetAdminDataResponse>('get_dashboard_stats'),
 
   // B. User & Wallet Management

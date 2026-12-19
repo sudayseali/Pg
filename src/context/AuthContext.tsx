@@ -151,11 +151,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const hydrateAdminSession = useCallback(
-    async (daysOverride?: AdminDataDays) => {
+    async (daysOverride?: AdminDataDays, accessTokenOverride?: string) => {
       setAuthError(null);
       const targetDays = daysOverride ?? selectedDays;
       try {
-        const data = await adminApi.getAdminData({ days: targetDays });
+        const data = await adminApi.getAdminData({ days: targetDays }, accessTokenOverride);
         setAdmin(data.admin);
         setStats(data.stats);
         setRecentTransactions(data.recentTransactions ?? []);
@@ -175,6 +175,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return true;
       } catch (err) {
         if (err instanceof StructuredApiError) {
+          if (err.code === 'FORBIDDEN_MFA_REQUIRED') {
+            setAuthError({ code: err.code, message: err.message });
+            return false;
+          }
           if (err.code === 'FORBIDDEN_NOT_ADMIN' || err.code === 'FORBIDDEN_INACTIVE_ADMIN') {
             setAuthError({ code: err.code, message: err.message });
             clearConsoleState();
@@ -232,6 +236,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } = supabase.auth.onAuthStateChange((event) => {
       if (event === 'SIGNED_OUT') {
         clearConsoleState();
+      } else if (event === 'MFA_CHALLENGE_VERIFIED') {
+        setAuthError((prev) =>
+          prev &&
+          (prev.code === 'FORBIDDEN_MFA_REQUIRED' ||
+            prev.code === 'MFA_ASSURANCE_NOT_UPGRADED' ||
+            prev.code === 'MFA_VERIFICATION_FAILED' ||
+            prev.code === 'MFA_INVALID_CODE' ||
+            prev.code === 'MFA_CHECK_FAILED')
+            ? null
+            : prev,
+        );
       }
     });
 
@@ -321,7 +336,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setVerifyingMfa(true);
       setAuthError(null);
       try {
-        const { error } = await supabase.auth.mfa.challengeAndVerify({
+        const { data, error } = await supabase.auth.mfa.challengeAndVerify({
           factorId: mfaChallenge.factorId,
           code: cleanCode,
         });
@@ -334,12 +349,58 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return false;
         }
 
+        if (!data?.access_token || !data?.refresh_token) {
+          setAuthError({
+            code: 'MFA_ASSURANCE_NOT_UPGRADED',
+            message:
+              'Verification succeeded, but no upgraded AAL2 session token was returned. Please try again.',
+          });
+          return false;
+        }
+
+        const { error: setSessionError } = await supabase.auth.setSession({
+          access_token: data.access_token,
+          refresh_token: data.refresh_token,
+        });
+
+        if (setSessionError) {
+          setAuthError({
+            code: 'MFA_ASSURANCE_NOT_UPGRADED',
+            message:
+              setSessionError.message ||
+              'Unable to persist the upgraded AAL2 session. Please try again.',
+          });
+          return false;
+        }
+
+        const { data: aalData, error: aalError } =
+          await supabase.auth.mfa.getAuthenticatorAssuranceLevel(data.access_token);
+
+        if (aalError || aalData?.currentLevel !== 'aal2') {
+          setAuthError({
+            code: 'MFA_ASSURANCE_NOT_UPGRADED',
+            message:
+              aalError?.message ||
+              'Your session assurance level was not upgraded to AAL2. Enter a fresh 6-digit code and try again.',
+          });
+          return false;
+        }
+
         setMfaChallenge(null);
-        const hydrated = await hydrateAdminSession(selectedDays);
+        const hydrated = await hydrateAdminSession(selectedDays, data.access_token);
         if (hydrated) {
           navigate('/', { replace: true });
         }
         return hydrated;
+      } catch (err) {
+        setAuthError({
+          code: 'MFA_ASSURANCE_NOT_UPGRADED',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Unable to complete AAL2 session upgrade. Please try again.',
+        });
+        return false;
       } finally {
         setVerifyingMfa(false);
       }
