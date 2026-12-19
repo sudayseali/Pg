@@ -93,29 +93,62 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return registerUnauthorizedHandler(handleUnauthorized);
   }, [handleUnauthorized]);
 
-  const checkMfaAssurance = useCallback(async (email?: string | null): Promise<boolean> => {
-    try {
-      const { data: aalData, error: aalError } =
-        await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-      if (aalError || !aalData) {
-        return false;
-      }
-      if (aalData.currentLevel !== 'aal2' && aalData.nextLevel === 'aal2') {
-        const { data: factorsData, error: factorsError } = await supabase.auth.mfa.listFactors();
-        if (!factorsError && factorsData?.totp) {
-          const verifiedTotp = factorsData.totp.find((f) => f.status === 'verified');
-          if (verifiedTotp) {
-            setMfaChallenge({ factorId: verifiedTotp.id, email: email ?? null });
-            return true;
-          }
+  const checkMfaAssurance = useCallback(
+    async (email?: string | null): Promise<'ok' | 'challenge' | 'error'> => {
+      try {
+        const { data: aalData, error: aalError } =
+          await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+        if (aalError || !aalData) {
+          setMfaChallenge(null);
+          setAuthError({
+            code: 'MFA_CHECK_FAILED',
+            message:
+              aalError?.message ||
+              'Unable to verify two-factor authentication status. Please try signing in again.',
+          });
+          return 'error';
         }
+        if (aalData.currentLevel !== 'aal2' && aalData.nextLevel === 'aal2') {
+          const { data: factorsData, error: factorsError } = await supabase.auth.mfa.listFactors();
+          if (factorsError) {
+            setMfaChallenge(null);
+            setAuthError({
+              code: 'MFA_CHECK_FAILED',
+              message:
+                factorsError.message ||
+                'Unable to load enrolled authenticator factors. Please try signing in again.',
+            });
+            return 'error';
+          }
+          const verifiedTotp = factorsData?.totp?.find((f) => f.status === 'verified');
+          if (!verifiedTotp) {
+            setMfaChallenge(null);
+            setAuthError({
+              code: 'MFA_CHECK_FAILED',
+              message:
+                'Two-factor verification is required for this session, but no verified authenticator factor could be loaded. Please retry or contact a super admin.',
+            });
+            return 'error';
+          }
+          setMfaChallenge({ factorId: verifiedTotp.id, email: email ?? null });
+          return 'challenge';
+        }
+        setMfaChallenge(null);
+        return 'ok';
+      } catch (err) {
+        setMfaChallenge(null);
+        setAuthError({
+          code: 'MFA_CHECK_FAILED',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Unable to verify two-factor authentication status. Please try again.',
+        });
+        return 'error';
       }
-    } catch {
-      // Fall through if MFA API is not enabled on project
-    }
-    setMfaChallenge(null);
-    return false;
-  }, []);
+    },
+    [],
+  );
 
   const hydrateAdminSession = useCallback(
     async (daysOverride?: AdminDataDays) => {
@@ -182,8 +215,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      const needsMfa = await checkMfaAssurance(session.user?.email);
-      if (needsMfa) {
+      const mfaStatus = await checkMfaAssurance(session.user?.email);
+      if (mfaStatus !== 'ok') {
         if (active) setLoading(false);
         return;
       }
@@ -256,8 +289,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return false;
         }
 
-        const needsMfa = await checkMfaAssurance(data.user?.email ?? trimmedEmail);
-        if (needsMfa) {
+        const mfaStatus = await checkMfaAssurance(data.user?.email ?? trimmedEmail);
+        if (mfaStatus !== 'ok') {
           return false;
         }
 

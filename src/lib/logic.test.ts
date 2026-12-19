@@ -62,7 +62,11 @@ test('RBAC: finance_admin and moderator permissions match specification', () => 
   assert.equal(hasPermission('moderator', 'review_submissions'), true);
   assert.equal(hasPermission('moderator', 'manage_withdrawals'), false);
   assert.equal(hasPermission('moderator', 'view_transactions'), false);
-  assert.equal(hasPermission('support', 'manage_users'), true);
+  assert.equal(hasPermission('finance', 'manage_balances'), false);
+  assert.equal(hasPermission('support', 'manage_users'), false);
+  assert.equal(hasPermission('support', 'review_submissions'), false);
+  assert.equal(hasPermission('support', 'manage_tasks'), false);
+  assert.equal(hasPermission('support', 'manage_support'), true);
   assert.equal(hasPermission('support', 'manage_balances'), false);
   assert.equal(hasPermission('support', 'view_transactions'), false);
   assert.equal(hasPermission('finance_admin', 'view_transactions'), true);
@@ -431,7 +435,7 @@ test('RBAC: /advertisers route and tab visibility strictly enforce role permissi
   assert.equal(canAccessRoute('admin', '/advertisers'), true);
   assert.equal(canAccessRoute('finance_admin', '/advertisers'), true);
   assert.equal(canAccessRoute('moderator', '/advertisers'), true);
-  assert.equal(canAccessRoute('support', '/advertisers'), true);
+  assert.equal(canAccessRoute('support', '/advertisers'), false);
   assert.equal(canAccessRoute(null, '/advertisers'), false);
 
   assert.deepEqual(getVisibleAdvertiserTabs('super_admin'), [
@@ -457,11 +461,7 @@ test('RBAC: /advertisers route and tab visibility strictly enforce role permissi
     'campaigns',
     'submissions',
   ]);
-  assert.deepEqual(getVisibleAdvertiserTabs('support'), [
-    'advertisers',
-    'campaigns',
-    'submissions',
-  ]);
+  assert.deepEqual(getVisibleAdvertiserTabs('support'), []);
   assert.deepEqual(getVisibleAdvertiserTabs(undefined), []);
 });
 
@@ -768,6 +768,12 @@ test('formatServerReportToCsv serializes rows and fraud intelligence sections wi
 
 test('CPA postback helpers normalize cpaNetwork lowercase and build safe Partner Postback URL template', () => {
   assert.equal(normalizeCpaNetwork('  MyLead  '), 'mylead');
+  assert.equal(normalizeCpaNetwork('my lead!@#_1-2'), 'mylead_1-2');
+  assert.equal(normalizeCpaNetwork('!!!'), 'cpa');
+  assert.equal(
+    normalizeCpaNetwork('a'.repeat(50)),
+    'a'.repeat(32),
+  );
   assert.equal(normalizeCpaNetwork(''), 'cpa');
   assert.equal(normalizeCpaNetwork(null), 'cpa');
 

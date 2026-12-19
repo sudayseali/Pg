@@ -28,11 +28,10 @@ export const ROLE_PERMISSION_MATRIX: Record<AdminRole, Permission[]> = {
     'view_dashboard',
     'manage_withdrawals',
     'view_transactions',
-    'manage_balances',
     'view_audit_logs',
   ],
   moderator: ['view_dashboard', 'manage_tasks', 'review_submissions', 'manage_users', 'manage_support'],
-  support: ['view_dashboard', 'manage_users', 'review_submissions', 'manage_tasks', 'manage_support'],
+  support: ['view_dashboard', 'manage_support'],
 };
 
 export const ROLE_LABELS: Record<AdminRole, string> = {

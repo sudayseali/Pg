@@ -35,6 +35,7 @@ export function MfaEnrollmentCard() {
   const [verifyCode, setVerifyCode] = useState('');
   const [verifying, setVerifying] = useState(false);
   const [confirmUnenrollId, setConfirmUnenrollId] = useState<string | null>(null);
+  const [unenrollCode, setUnenrollCode] = useState('');
   const [unenrollingId, setUnenrollingId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -138,14 +139,35 @@ export function MfaEnrollmentCard() {
 
   async function handleUnenroll(factorId: string) {
     if (unenrollingId) return;
+    const cleanCode = unenrollCode.replace(/\D/g, '');
+    if (cleanCode.length !== 6) {
+      setErrorMsg('Enter a fresh 6-digit code from your authenticator app to confirm removal.');
+      return;
+    }
+
     setUnenrollingId(factorId);
     setErrorMsg(null);
     try {
+      const { error: verifyError } = await supabase.auth.mfa.challengeAndVerify({
+        factorId,
+        code: cleanCode,
+      });
+      if (verifyError) {
+        throw new Error(verifyError.message || 'Verification code could not be confirmed.');
+      }
+
       const { error } = await supabase.auth.mfa.unenroll({ factorId });
       if (error) {
+        const lower = (error.message || '').toLowerCase();
+        if (lower.includes('aal2') || lower.includes('assurance')) {
+          throw new Error(
+            'Removing a verified authenticator requires an AAL2 session. Sign out, sign back in with your 6-digit code, and try again.',
+          );
+        }
         throw new Error(error.message);
       }
       setConfirmUnenrollId(null);
+      setUnenrollCode('');
       pushToast({
         variant: 'info',
         title: 'Authenticator factor removed',
@@ -310,28 +332,56 @@ export function MfaEnrollmentCard() {
               </div>
 
               {confirmUnenrollId === factor.id ? (
-                <div className="flex items-center gap-2">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleUnenroll(factor.id);
+                  }}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    autoFocus
+                    aria-label="6-digit authenticator code to confirm removal"
+                    value={unenrollCode}
+                    onChange={(e) => {
+                      setUnenrollCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    placeholder="6-digit code"
+                    className="h-7 w-28 rounded border border-slate-700 bg-[#0B1120] px-2 font-mono text-[11px] tracking-[0.15em] text-slate-100 placeholder:tracking-normal placeholder:text-slate-500 focus:border-red-500 focus:outline-none"
+                  />
                   <button
                     type="button"
                     disabled={unenrollingId === factor.id}
-                    onClick={() => setConfirmUnenrollId(null)}
+                    onClick={() => {
+                      setConfirmUnenrollId(null);
+                      setUnenrollCode('');
+                      setErrorMsg(null);
+                    }}
                     className="rounded border border-slate-700 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
                   >
                     Keep
                   </button>
                   <button
-                    type="button"
-                    disabled={unenrollingId === factor.id}
-                    onClick={() => void handleUnenroll(factor.id)}
+                    type="submit"
+                    disabled={unenrollingId === factor.id || unenrollCode.length !== 6}
                     className="rounded bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-red-500 disabled:opacity-50"
                   >
                     {unenrollingId === factor.id ? 'Removing...' : 'Confirm Remove'}
                   </button>
-                </div>
+                </form>
               ) : (
                 <button
                   type="button"
-                  onClick={() => setConfirmUnenrollId(factor.id)}
+                  onClick={() => {
+                    setConfirmUnenrollId(factor.id);
+                    setUnenrollCode('');
+                    setErrorMsg(null);
+                  }}
                   className="inline-flex items-center gap-1 rounded border border-red-500/35 bg-red-500/10 px-2.5 py-1 text-[11px] font-medium text-red-300 hover:bg-red-500/20"
                 >
                   <Trash2 className="h-3 w-3" />

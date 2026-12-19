@@ -149,12 +149,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     : [];
   const canSearchUsers = canAccessRoute(admin?.role, '/users');
 
+  const canViewWithdrawals = canAccessRoute(admin?.role, '/withdrawals');
+  const canViewTasks = canAccessRoute(admin?.role, '/tasks');
+  const canViewOffers = canAccessRoute(admin?.role, '/offers');
   const canViewSupport = canAccessRoute(admin?.role, '/support');
   const pendingWithdrawals = stats?.pendingWithdrawals ?? 0;
   const pendingSubmissions = stats?.pendingSubmissions ?? 0;
+  const visibleWithdrawals = canViewWithdrawals ? pendingWithdrawals : 0;
+  const visibleSubmissions = canViewTasks ? pendingSubmissions : 0;
+  const visibleDisputes = canViewOffers ? openDisputesCount : 0;
   const visibleSupportAlerts = canViewSupport ? openSupportCount : 0;
+  const hasAnyAccessibleQueue =
+    canViewWithdrawals || canViewTasks || canViewOffers || canViewSupport;
   const totalAlerts =
-    pendingWithdrawals + pendingSubmissions + openDisputesCount + visibleSupportAlerts;
+    visibleWithdrawals + visibleSubmissions + visibleDisputes + visibleSupportAlerts;
 
   async function handleRefresh() {
     setRefreshing(true);
@@ -411,50 +419,62 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {alertsOpen ? (
                 <div className="absolute right-0 mt-2 w-72 overflow-hidden rounded-xl border border-slate-800 bg-[#0A1124] p-3 shadow-2xl">
                   <p className="text-xs font-semibold text-slate-100">Pending Review Queues</p>
-                  <div className="mt-2.5 divide-y divide-slate-800/80 text-xs">
-                    <Link
-                      to="/withdrawals"
-                      onClick={() => setAlertsOpen(false)}
-                      className="flex items-center justify-between py-2 text-slate-300 hover:text-white"
-                    >
-                      <span>Pending Withdrawals</span>
-                      <span className="font-mono font-semibold text-amber-300">
-                        {formatNumber(pendingWithdrawals)}
-                      </span>
-                    </Link>
-                    <Link
-                      to="/tasks"
-                      onClick={() => setAlertsOpen(false)}
-                      className="flex items-center justify-between py-2 text-slate-300 hover:text-white"
-                    >
-                      <span>Pending Proof Reviews</span>
-                      <span className="font-mono font-semibold text-sky-300">
-                        {formatNumber(pendingSubmissions)}
-                      </span>
-                    </Link>
-                    <Link
-                      to="/offers"
-                      onClick={() => setAlertsOpen(false)}
-                      className="flex items-center justify-between py-2 text-slate-300 hover:text-white"
-                    >
-                      <span>Open Offer Disputes</span>
-                      <span className="font-mono font-semibold text-rose-300">
-                        {formatNumber(openDisputesCount)}
-                      </span>
-                    </Link>
-                    {canViewSupport ? (
-                      <Link
-                        to="/support"
-                        onClick={() => setAlertsOpen(false)}
-                        className="flex items-center justify-between py-2 text-slate-300 hover:text-white"
-                      >
-                        <span>Open Support Messages</span>
-                        <span className="font-mono font-semibold text-amber-300">
-                          {formatNumber(openSupportCount)}
-                        </span>
-                      </Link>
-                    ) : null}
-                  </div>
+                  {hasAnyAccessibleQueue ? (
+                    <div className="mt-2.5 divide-y divide-slate-800/80 text-xs">
+                      {canViewWithdrawals ? (
+                        <Link
+                          to="/withdrawals"
+                          onClick={() => setAlertsOpen(false)}
+                          className="flex items-center justify-between py-2 text-slate-300 hover:text-white"
+                        >
+                          <span>Pending Withdrawals</span>
+                          <span className="font-mono font-semibold text-amber-300">
+                            {formatNumber(pendingWithdrawals)}
+                          </span>
+                        </Link>
+                      ) : null}
+                      {canViewTasks ? (
+                        <Link
+                          to="/tasks"
+                          onClick={() => setAlertsOpen(false)}
+                          className="flex items-center justify-between py-2 text-slate-300 hover:text-white"
+                        >
+                          <span>Pending Proof Reviews</span>
+                          <span className="font-mono font-semibold text-sky-300">
+                            {formatNumber(pendingSubmissions)}
+                          </span>
+                        </Link>
+                      ) : null}
+                      {canViewOffers ? (
+                        <Link
+                          to="/offers"
+                          onClick={() => setAlertsOpen(false)}
+                          className="flex items-center justify-between py-2 text-slate-300 hover:text-white"
+                        >
+                          <span>Open Offer Disputes</span>
+                          <span className="font-mono font-semibold text-rose-300">
+                            {formatNumber(openDisputesCount)}
+                          </span>
+                        </Link>
+                      ) : null}
+                      {canViewSupport ? (
+                        <Link
+                          to="/support"
+                          onClick={() => setAlertsOpen(false)}
+                          className="flex items-center justify-between py-2 text-slate-300 hover:text-white"
+                        >
+                          <span>Open Support Messages</span>
+                          <span className="font-mono font-semibold text-amber-300">
+                            {formatNumber(openSupportCount)}
+                          </span>
+                        </Link>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <p className="mt-2.5 text-xs text-slate-400">
+                      No review queues assigned to your role.
+                    </p>
+                  )}
                 </div>
               ) : null}
             </div>

@@ -168,8 +168,9 @@ export async function callAdminApi<T>(
 
   if (
     retried.status === 401 ||
-    retried.status === 403 ||
-    retried.error?.code === 'INVALID_TOKEN'
+    retried.error?.code === 'INVALID_TOKEN' ||
+    retried.error?.code === 'FORBIDDEN_NOT_ADMIN' ||
+    retried.error?.code === 'FORBIDDEN_INACTIVE_ADMIN'
   ) {
     if (unauthorizedHandler) unauthorizedHandler();
   }

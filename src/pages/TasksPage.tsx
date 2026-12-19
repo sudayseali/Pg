@@ -1647,9 +1647,16 @@ export function TasksPage() {
                 <input
                   id="task-cpa-network"
                   type="text"
+                  maxLength={32}
                   value={taskForm.cpaNetwork}
                   onChange={(e) =>
-                    setTaskForm((p) => ({ ...p, cpaNetwork: e.target.value.toLowerCase() }))
+                    setTaskForm((p) => ({
+                      ...p,
+                      cpaNetwork: e.target.value
+                        .toLowerCase()
+                        .replace(/[^a-z0-9_-]/g, '')
+                        .slice(0, 32),
+                    }))
                   }
                   onBlur={() =>
                     setTaskForm((p) => ({
@@ -1660,6 +1667,10 @@ export function TasksPage() {
                   placeholder="mylead, cpagrip, adscend (default: cpa)"
                   className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-violet-500 focus:outline-none"
                 />
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Lowercase letters, numbers, <span className="font-mono">_</span>, or{' '}
+                  <span className="font-mono">-</span> (max 32 characters).
+                </p>
               </div>
 
               <div className="rounded-lg border border-slate-800 bg-[#060913] p-2.5">
@@ -2127,9 +2138,16 @@ export function TasksPage() {
                 <input
                   id="edit-task-cpa-network"
                   type="text"
+                  maxLength={32}
                   value={editForm.cpaNetwork}
                   onChange={(e) =>
-                    setEditForm((p) => ({ ...p, cpaNetwork: e.target.value.toLowerCase() }))
+                    setEditForm((p) => ({
+                      ...p,
+                      cpaNetwork: e.target.value
+                        .toLowerCase()
+                        .replace(/[^a-z0-9_-]/g, '')
+                        .slice(0, 32),
+                    }))
                   }
                   onBlur={() =>
                     setEditForm((p) => ({
@@ -2140,6 +2158,10 @@ export function TasksPage() {
                   placeholder="mylead, cpagrip, adscend (default: cpa)"
                   className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-violet-500 focus:outline-none"
                 />
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Lowercase letters, numbers, <span className="font-mono">_</span>, or{' '}
+                  <span className="font-mono">-</span> (max 32 characters).
+                </p>
               </div>
 
               <div className="rounded-lg border border-slate-800 bg-[#060913] p-2.5">

@@ -584,8 +584,8 @@ export function validateTelegramChatId(chatIdRaw: string): {
 }
 
 export function normalizeCpaNetwork(raw?: string | null): string {
-  const trimmed = (raw ?? '').trim().toLowerCase();
-  return trimmed || 'cpa';
+  const cleaned = (raw ?? '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32);
+  return cleaned || 'cpa';
 }
 
 export function buildCpaPostbackTemplateUrl(
