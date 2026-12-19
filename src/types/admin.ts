@@ -227,6 +227,7 @@ export interface MicroTask {
   verification_chat_id?: string | null;
   cpa_network?: string | null;
   allowed_countries?: string[] | string | null;
+  allowed_devices?: string[] | null;
   status: 'active' | 'paused' | 'completed' | 'archived';
   source_type?: 'platform' | 'admin' | 'advertiser' | string;
   advertiser_id?: string | null;

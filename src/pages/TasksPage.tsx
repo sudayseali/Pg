@@ -10,12 +10,14 @@ import {
   Image as ImageIcon,
   Link2,
   Lock,
+  Monitor,
   Pause,
   Pencil,
   Play,
   Plus,
   Search,
   ShieldCheck,
+  Smartphone,
   Trash2,
   X,
 } from 'lucide-react';
@@ -66,6 +68,35 @@ const DEFAULT_CPA_PROOF_INSTRUCTIONS =
 type TasksSubTab = 'tasks' | 'submissions';
 type SubmissionFilter = 'pending' | 'approved' | 'rejected' | 'all';
 type TaskStatusFilter = 'all' | 'active' | 'paused' | 'completed' | 'archived';
+
+const TARGET_DEVICE_OPTIONS = [
+  { value: 'all', label: 'All Devices', badge: 'All Devices' },
+  { value: 'mobile', label: 'Mobile (Android & iOS)', badge: 'Mobile' },
+  { value: 'android', label: 'Android Only', badge: 'Android' },
+  { value: 'ios', label: 'Apple / iOS Only', badge: 'iOS' },
+  { value: 'desktop', label: 'Desktop Only', badge: 'Desktop' },
+] as const;
+type TargetDeviceOption = (typeof TARGET_DEVICE_OPTIONS)[number]['value'];
+
+function normalizeAllowedDevices(raw: string[] | null | undefined): TargetDeviceOption[] {
+  if (!Array.isArray(raw) || raw.length === 0) return ['all'];
+  const validSet = new Set<string>(TARGET_DEVICE_OPTIONS.map((opt) => opt.value));
+  const cleaned = raw
+    .map((d) => String(d ?? '').trim().toLowerCase())
+    .filter((d): d is TargetDeviceOption => validSet.has(d));
+  if (cleaned.length === 0 || cleaned.includes('all')) return ['all'];
+  return Array.from(new Set(cleaned));
+}
+
+function getDeviceBadgeLabel(device: string): string {
+  const normalized = device.trim().toLowerCase();
+  return TARGET_DEVICE_OPTIONS.find((opt) => opt.value === normalized)?.badge ?? normalized;
+}
+
+function isRestrictedDevices(raw: string[] | null | undefined): boolean {
+  const normalized = normalizeAllowedDevices(raw);
+  return !(normalized.length === 1 && normalized[0] === 'all');
+}
 
 function formatAllowedCountriesForInput(raw: string[] | string | null | undefined): string {
   if (!raw) return 'International';
@@ -124,6 +155,7 @@ export function TasksPage() {
     verificationChatId: string;
     cpaNetwork: string;
     allowedCountries: string;
+    targetDevice: TargetDeviceOption;
   }>({
     title: '',
     description: '',
@@ -137,6 +169,7 @@ export function TasksPage() {
     verificationChatId: '',
     cpaNetwork: 'cpa',
     allowedCountries: 'International',
+    targetDevice: 'all',
   });
   const [showAutoProofField, setShowAutoProofField] = useState(false);
   const [chatIdError, setChatIdError] = useState<string | null>(null);
@@ -159,6 +192,7 @@ export function TasksPage() {
     verificationChatId: string;
     cpaNetwork: string;
     allowedCountries: string;
+    targetDevice: TargetDeviceOption;
     status: 'active' | 'paused' | 'completed' | 'archived';
   }>({
     title: '',
@@ -173,6 +207,7 @@ export function TasksPage() {
     verificationChatId: '',
     cpaNetwork: 'cpa',
     allowedCountries: 'International',
+    targetDevice: 'all',
     status: 'active',
   });
   const [editChatIdError, setEditChatIdError] = useState<string | null>(null);
@@ -518,6 +553,7 @@ export function TasksPage() {
         verificationChatId: normalizedChatId,
         ...(normalizedCpaNetwork ? { cpaNetwork: normalizedCpaNetwork } : {}),
         allowedCountries: countriesCheck.countries,
+        allowedDevices: [taskForm.targetDevice],
       });
       pushToast({
         variant: 'success',
@@ -542,6 +578,7 @@ export function TasksPage() {
         verificationChatId: '',
         cpaNetwork: 'cpa',
         allowedCountries: 'International',
+        targetDevice: 'all',
       });
       await Promise.all([loadTasks(), refreshAdminData()]);
     } catch (err) {
@@ -636,6 +673,7 @@ export function TasksPage() {
       verificationChatId: task.verification_chat_id ?? '',
       cpaNetwork: normalizeCpaNetwork(task.cpa_network),
       allowedCountries: formatAllowedCountriesForInput(task.allowed_countries),
+      targetDevice: normalizeAllowedDevices(task.allowed_devices)[0] ?? 'all',
       status: task.status ?? 'active',
     });
   }
@@ -739,6 +777,7 @@ export function TasksPage() {
         jobLength: parsedMinutes ?? (editForm.jobLength.trim() || undefined),
         proofInstructions: editForm.proofInstructions.trim() || undefined,
         allowedCountries: countriesCheck.countries,
+        allowedDevices: [editForm.targetDevice],
         status: editForm.status,
       });
       pushToast({
@@ -1028,6 +1067,23 @@ export function TasksPage() {
                                 ? task.allowed_countries.join(', ')
                                 : task.allowed_countries}
                             </p>
+                          ) : null}
+                          {isRestrictedDevices(task.allowed_devices) ? (
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {normalizeAllowedDevices(task.allowed_devices).map((device) => (
+                                <span
+                                  key={device}
+                                  className="inline-flex items-center gap-1 rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-300 whitespace-nowrap"
+                                >
+                                  {device === 'desktop' ? (
+                                    <Monitor className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                                  ) : (
+                                    <Smartphone className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                                  )}
+                                  <span>{getDeviceBadgeLabel(device)}</span>
+                                </span>
+                              ))}
+                            </div>
                           ) : null}
                         </td>
                         <td className="px-5 py-3.5">
@@ -1770,27 +1826,54 @@ export function TasksPage() {
             </div>
           </div>
 
-          <div>
-            <label htmlFor="task-countries" className="mb-1 block text-xs font-medium text-slate-300">
-              Allowed Countries
-            </label>
-            <input
-              id="task-countries"
-              type="text"
-              value={taskForm.allowedCountries}
-              onChange={(e) => {
-                setTaskForm((p) => ({ ...p, allowedCountries: e.target.value }));
-                if (countriesError) setCountriesError(null);
-              }}
-              placeholder="International or US, GB, CA, DE"
-              className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
-            />
-            {countriesError ? <p className="mt-1 text-xs text-red-400">{countriesError}</p> : null}
-            <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-              Enter <span className="font-mono text-slate-200">International</span> or
-              comma-separated 2-letter ISO codes (<span className="font-mono">US, GB, CA, DE</span>
-              ) to match Mini App and <span className="font-mono">submit_task</span> geo filters.
-            </p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="task-countries" className="mb-1 block text-xs font-medium text-slate-300">
+                Allowed Countries
+              </label>
+              <input
+                id="task-countries"
+                type="text"
+                value={taskForm.allowedCountries}
+                onChange={(e) => {
+                  setTaskForm((p) => ({ ...p, allowedCountries: e.target.value }));
+                  if (countriesError) setCountriesError(null);
+                }}
+                placeholder="International or US, GB, CA, DE"
+                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+              />
+              {countriesError ? <p className="mt-1 text-xs text-red-400">{countriesError}</p> : null}
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                Enter <span className="font-mono text-slate-200">International</span> or 2-letter ISO
+                codes (<span className="font-mono">US, GB, CA</span>).
+              </p>
+            </div>
+
+            <div>
+              <label htmlFor="task-devices" className="mb-1 block text-xs font-medium text-slate-300">
+                Target Devices
+              </label>
+              <select
+                id="task-devices"
+                value={taskForm.targetDevice}
+                onChange={(e) =>
+                  setTaskForm((p) => ({
+                    ...p,
+                    targetDevice: e.target.value as TargetDeviceOption,
+                  }))
+                }
+                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
+              >
+                {TARGET_DEVICE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                Restrict visibility and claims to matching user devices.
+              </p>
+            </div>
           </div>
 
           <div>
@@ -2263,28 +2346,56 @@ export function TasksPage() {
             </div>
           </div>
 
-          <div>
-            <label htmlFor="edit-task-countries" className="mb-1 block text-xs font-medium text-slate-300">
-              Allowed Countries
-            </label>
-            <input
-              id="edit-task-countries"
-              type="text"
-              value={editForm.allowedCountries}
-              onChange={(e) => {
-                setEditForm((p) => ({ ...p, allowedCountries: e.target.value }));
-                if (editCountriesError) setEditCountriesError(null);
-              }}
-              placeholder="International or US, GB, CA"
-              className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
-            />
-            {editCountriesError ? (
-              <p className="mt-1 text-xs text-red-400">{editCountriesError}</p>
-            ) : null}
-            <p className="mt-1 text-[11px] text-slate-400">
-              Enter <span className="font-mono text-slate-200">International</span> or
-              comma-separated 2-letter ISO codes (<span className="font-mono">US, GB, CA</span>).
-            </p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="edit-task-countries" className="mb-1 block text-xs font-medium text-slate-300">
+                Allowed Countries
+              </label>
+              <input
+                id="edit-task-countries"
+                type="text"
+                value={editForm.allowedCountries}
+                onChange={(e) => {
+                  setEditForm((p) => ({ ...p, allowedCountries: e.target.value }));
+                  if (editCountriesError) setEditCountriesError(null);
+                }}
+                placeholder="International or US, GB, CA"
+                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+              />
+              {editCountriesError ? (
+                <p className="mt-1 text-xs text-red-400">{editCountriesError}</p>
+              ) : null}
+              <p className="mt-1 text-[11px] text-slate-400">
+                Enter <span className="font-mono text-slate-200">International</span> or 2-letter ISO
+                codes (<span className="font-mono">US, GB, CA</span>).
+              </p>
+            </div>
+
+            <div>
+              <label htmlFor="edit-task-devices" className="mb-1 block text-xs font-medium text-slate-300">
+                Target Devices
+              </label>
+              <select
+                id="edit-task-devices"
+                value={editForm.targetDevice}
+                onChange={(e) =>
+                  setEditForm((p) => ({
+                    ...p,
+                    targetDevice: e.target.value as TargetDeviceOption,
+                  }))
+                }
+                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
+              >
+                {TARGET_DEVICE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1 text-[11px] text-slate-400">
+                Restrict visibility and claims to matching user devices.
+              </p>
+            </div>
           </div>
 
           <div>
@@ -2466,6 +2577,26 @@ export function TasksPage() {
                     <span className="font-mono text-slate-200">
                       {formatAllowedCountriesForInput(detailTask.allowed_countries)}
                     </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-slate-400">Target Devices:</span>
+                    {isRestrictedDevices(detailTask.allowed_devices) ? (
+                      normalizeAllowedDevices(detailTask.allowed_devices).map((device) => (
+                        <span
+                          key={device}
+                          className="inline-flex items-center gap-1 rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[11px] font-medium text-sky-300 whitespace-nowrap"
+                        >
+                          {device === 'desktop' ? (
+                            <Monitor className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          ) : (
+                            <Smartphone className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          )}
+                          <span>{getDeviceBadgeLabel(device)}</span>
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-slate-200">All Devices</span>
+                    )}
                   </div>
                   <div className="sm:col-span-2">
                     <span className="text-slate-400">Target URL: </span>

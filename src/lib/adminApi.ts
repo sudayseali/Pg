@@ -285,6 +285,7 @@ export const adminApi = {
     verificationChatId?: string;
     cpaNetwork?: string;
     allowedCountries?: string[];
+    allowedDevices?: string[];
   }) => callAdminApi<{ task: MicroTask }>('create_task', params),
 
   updateTask: (params: {
@@ -300,6 +301,7 @@ export const adminApi = {
     jobLength?: number | string;
     proofInstructions?: string;
     allowedCountries?: string[];
+    allowedDevices?: string[];
     verificationType?: TaskVerificationType;
     verificationChatId?: string | null;
     cpaNetwork?: string | null;
