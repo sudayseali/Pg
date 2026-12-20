@@ -41,7 +41,6 @@ import {
   MAX_BATCH_REJECT_IDS,
   normalizeCpaNetwork,
   normalizeTaskCategory,
-  parseAllowedCountriesInput,
   parseAutoTelegramProof,
   parseJobLengthMinutes,
   TASK_CATEGORIES,
@@ -49,8 +48,16 @@ import {
   validateBatchRejectSelection,
   validateTelegramChatId,
 } from '../lib/formatters';
+import {
+  formatCountryLabel,
+  getCountryFlag,
+  getCountryName,
+  isInternationalSelection,
+  normalizeSelectedCountries,
+} from '../lib/countries';
 import { AccessDenied } from '../components/ui/AccessDenied';
 import { CopyButton } from '../components/ui/CopyButton';
+import { CountryMultiSelect } from '../components/ui/CountryMultiSelect';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { Pagination } from '../components/ui/Pagination';
 import { Modal } from '../components/ui/Modal';
@@ -96,15 +103,6 @@ function getDeviceBadgeLabel(device: string): string {
 function isRestrictedDevices(raw: string[] | null | undefined): boolean {
   const normalized = normalizeAllowedDevices(raw);
   return !(normalized.length === 1 && normalized[0] === 'all');
-}
-
-function formatAllowedCountriesForInput(raw: string[] | string | null | undefined): string {
-  if (!raw) return 'International';
-  if (Array.isArray(raw)) {
-    const cleaned = raw.map((c) => c.trim()).filter(Boolean);
-    return cleaned.length > 0 ? cleaned.join(', ') : 'International';
-  }
-  return raw.trim() || 'International';
 }
 
 function formatJobLengthForInput(raw: string | number | null | undefined): string {
@@ -154,7 +152,7 @@ export function TasksPage() {
     verificationType: TaskVerificationType;
     verificationChatId: string;
     cpaNetwork: string;
-    allowedCountries: string;
+    allowedCountries: string[];
     targetDevice: TargetDeviceOption;
   }>({
     title: '',
@@ -168,7 +166,7 @@ export function TasksPage() {
     verificationType: 'manual_screenshot',
     verificationChatId: '',
     cpaNetwork: 'cpa',
-    allowedCountries: 'International',
+    allowedCountries: ['International'],
     targetDevice: 'all',
   });
   const [showAutoProofField, setShowAutoProofField] = useState(false);
@@ -191,7 +189,7 @@ export function TasksPage() {
     verificationType: TaskVerificationType;
     verificationChatId: string;
     cpaNetwork: string;
-    allowedCountries: string;
+    allowedCountries: string[];
     targetDevice: TargetDeviceOption;
     status: 'active' | 'paused' | 'completed' | 'archived';
   }>({
@@ -206,7 +204,7 @@ export function TasksPage() {
     verificationType: 'manual_screenshot',
     verificationChatId: '',
     cpaNetwork: 'cpa',
-    allowedCountries: 'International',
+    allowedCountries: ['International'],
     targetDevice: 'all',
     status: 'active',
   });
@@ -515,11 +513,7 @@ export function TasksPage() {
       return;
     }
 
-    const countriesCheck = parseAllowedCountriesInput(taskForm.allowedCountries);
-    if (!countriesCheck.valid) {
-      setCountriesError(countriesCheck.error ?? 'Invalid allowed countries format.');
-      return;
-    }
+    const normalizedCountries = normalizeSelectedCountries(taskForm.allowedCountries);
 
     let normalizedChatId: string | undefined;
     if (taskForm.verificationType === 'auto_telegram_join') {
@@ -552,7 +546,7 @@ export function TasksPage() {
         verificationType: taskForm.verificationType,
         verificationChatId: normalizedChatId,
         ...(normalizedCpaNetwork ? { cpaNetwork: normalizedCpaNetwork } : {}),
-        allowedCountries: countriesCheck.countries,
+        allowedCountries: normalizedCountries,
         allowedDevices: [taskForm.targetDevice],
       });
       pushToast({
@@ -577,7 +571,7 @@ export function TasksPage() {
         verificationType: 'manual_screenshot',
         verificationChatId: '',
         cpaNetwork: 'cpa',
-        allowedCountries: 'International',
+        allowedCountries: ['International'],
         targetDevice: 'all',
       });
       await Promise.all([loadTasks(), refreshAdminData()]);
@@ -672,7 +666,7 @@ export function TasksPage() {
       verificationType: task.verification_type ?? 'manual_screenshot',
       verificationChatId: task.verification_chat_id ?? '',
       cpaNetwork: normalizeCpaNetwork(task.cpa_network),
-      allowedCountries: formatAllowedCountriesForInput(task.allowed_countries),
+      allowedCountries: normalizeSelectedCountries(task.allowed_countries),
       targetDevice: normalizeAllowedDevices(task.allowed_devices)[0] ?? 'all',
       status: task.status ?? 'active',
     });
@@ -734,11 +728,7 @@ export function TasksPage() {
       return;
     }
 
-    const countriesCheck = parseAllowedCountriesInput(editForm.allowedCountries);
-    if (!countriesCheck.valid) {
-      setEditCountriesError(countriesCheck.error ?? 'Invalid allowed countries format.');
-      return;
-    }
+    const normalizedCountries = normalizeSelectedCountries(editForm.allowedCountries);
 
     let normalizedChatId: string | null = null;
     if (!isEscrowLocked && editForm.verificationType === 'auto_telegram_join') {
@@ -776,7 +766,7 @@ export function TasksPage() {
         targetUrl: editForm.targetUrl.trim(),
         jobLength: parsedMinutes ?? (editForm.jobLength.trim() || undefined),
         proofInstructions: editForm.proofInstructions.trim() || undefined,
-        allowedCountries: countriesCheck.countries,
+        allowedCountries: normalizedCountries,
         allowedDevices: [editForm.targetDevice],
         status: editForm.status,
       });
@@ -1061,13 +1051,43 @@ export function TasksPage() {
                           <p className="font-medium text-slate-200">
                             {normalizeTaskCategory(task.category)}
                           </p>
-                          {task.allowed_countries ? (
-                            <p className="mt-0.5 font-mono text-[11px] text-slate-400">
-                              {Array.isArray(task.allowed_countries)
-                                ? task.allowed_countries.join(', ')
-                                : task.allowed_countries}
-                            </p>
-                          ) : null}
+                          {(() => {
+                            const countries = normalizeSelectedCountries(task.allowed_countries);
+                            if (isInternationalSelection(countries)) {
+                              return (
+                                <p className="mt-0.5 text-[11px] text-slate-400">
+                                  <span aria-hidden="true">🌍</span> International
+                                </p>
+                              );
+                            }
+                            const visible = countries.slice(0, 3);
+                            const remaining = countries.length - visible.length;
+                            return (
+                              <div className="mt-1 flex flex-wrap items-center gap-1">
+                                {visible.map((code) => (
+                                  <span
+                                    key={code}
+                                    title={getCountryName(code)}
+                                    className="inline-flex items-center gap-1 rounded border border-slate-700/80 bg-slate-900/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-200 whitespace-nowrap"
+                                  >
+                                    <span aria-hidden="true">{getCountryFlag(code)}</span>
+                                    <span>{code}</span>
+                                  </span>
+                                ))}
+                                {remaining > 0 ? (
+                                  <span
+                                    title={countries
+                                      .slice(3)
+                                      .map((code) => formatCountryLabel(code))
+                                      .join(', ')}
+                                    className="rounded border border-slate-800 bg-slate-950/70 px-1.5 py-0.5 text-[10px] text-slate-400 whitespace-nowrap"
+                                  >
+                                    +{remaining} more
+                                  </span>
+                                ) : null}
+                              </div>
+                            );
+                          })()}
                           {isRestrictedDevices(task.allowed_devices) ? (
                             <div className="mt-1 flex flex-wrap gap-1">
                               {normalizeAllowedDevices(task.allowed_devices).map((device) => (
@@ -1831,21 +1851,17 @@ export function TasksPage() {
               <label htmlFor="task-countries" className="mb-1 block text-xs font-medium text-slate-300">
                 Allowed Countries
               </label>
-              <input
+              <CountryMultiSelect
                 id="task-countries"
-                type="text"
                 value={taskForm.allowedCountries}
-                onChange={(e) => {
-                  setTaskForm((p) => ({ ...p, allowedCountries: e.target.value }));
+                onChange={(next) => {
+                  setTaskForm((p) => ({ ...p, allowedCountries: next }));
                   if (countriesError) setCountriesError(null);
                 }}
-                placeholder="International or US, GB, CA, DE"
-                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+                error={countriesError}
               />
-              {countriesError ? <p className="mt-1 text-xs text-red-400">{countriesError}</p> : null}
               <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-                Enter <span className="font-mono text-slate-200">International</span> or 2-letter ISO
-                codes (<span className="font-mono">US, GB, CA</span>).
+                Select worldwide access or pick one or more target countries.
               </p>
             </div>
 
@@ -2351,23 +2367,17 @@ export function TasksPage() {
               <label htmlFor="edit-task-countries" className="mb-1 block text-xs font-medium text-slate-300">
                 Allowed Countries
               </label>
-              <input
+              <CountryMultiSelect
                 id="edit-task-countries"
-                type="text"
                 value={editForm.allowedCountries}
-                onChange={(e) => {
-                  setEditForm((p) => ({ ...p, allowedCountries: e.target.value }));
+                onChange={(next) => {
+                  setEditForm((p) => ({ ...p, allowedCountries: next }));
                   if (editCountriesError) setEditCountriesError(null);
                 }}
-                placeholder="International or US, GB, CA"
-                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+                error={editCountriesError}
               />
-              {editCountriesError ? (
-                <p className="mt-1 text-xs text-red-400">{editCountriesError}</p>
-              ) : null}
               <p className="mt-1 text-[11px] text-slate-400">
-                Enter <span className="font-mono text-slate-200">International</span> or 2-letter ISO
-                codes (<span className="font-mono">US, GB, CA</span>).
+                Select worldwide access or pick one or more target countries.
               </p>
             </div>
 
@@ -2572,11 +2582,24 @@ export function TasksPage() {
                       </span>
                     </div>
                   ) : null}
-                  <div>
-                    <span className="text-slate-400">Allowed Countries: </span>
-                    <span className="font-mono text-slate-200">
-                      {formatAllowedCountriesForInput(detailTask.allowed_countries)}
-                    </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-slate-400">Allowed Countries:</span>
+                    {(() => {
+                      const countries = normalizeSelectedCountries(detailTask.allowed_countries);
+                      if (isInternationalSelection(countries)) {
+                        return <span className="text-slate-200">🌍 International</span>;
+                      }
+                      return countries.map((code) => (
+                        <span
+                          key={code}
+                          title={getCountryName(code)}
+                          className="inline-flex items-center gap-1 rounded border border-slate-700/80 bg-slate-900/90 px-1.5 py-0.5 text-[11px] text-slate-200 whitespace-nowrap"
+                        >
+                          <span aria-hidden="true">{getCountryFlag(code)}</span>
+                          <span className="font-mono text-[10px]">{code}</span>
+                        </span>
+                      ));
+                    })()}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-slate-400">Target Devices:</span>

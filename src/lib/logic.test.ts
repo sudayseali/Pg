@@ -786,3 +786,60 @@ test('CPA postback helpers normalize cpaNetwork lowercase and build safe Partner
     'https://<your-project>.supabase.co/functions/v1/cpa_postback?secret=YOUR_CPA_SECRET&subid={subid}&tx_id={tx_id}&payout={payout}&network=cpa',
   );
 });
+
+import {
+  ALL_COUNTRIES,
+  EU_TOP_CODES,
+  formatCountryLabel,
+  getCountryFlag,
+  isInternationalSelection,
+  normalizeSelectedCountries,
+  TIER_1_CODES,
+} from './countries';
+
+test('normalizeSelectedCountries handles worldwide, deduping, casing, and comma strings', () => {
+  assert.deepEqual(normalizeSelectedCountries([]), ['International']);
+  assert.deepEqual(normalizeSelectedCountries(null), ['International']);
+  assert.deepEqual(normalizeSelectedCountries(undefined), ['International']);
+  assert.deepEqual(normalizeSelectedCountries(''), ['International']);
+  assert.deepEqual(normalizeSelectedCountries('global'), ['International']);
+  assert.deepEqual(normalizeSelectedCountries(['us', 'gb', 'US', 'ca']), ['US', 'GB', 'CA']);
+  assert.deepEqual(normalizeSelectedCountries('us, gb, US'), ['US', 'GB']);
+  assert.deepEqual(normalizeSelectedCountries(['International', 'US']), ['International']);
+  assert.deepEqual(normalizeSelectedCountries(['global', 'DE']), ['International']);
+  assert.deepEqual(normalizeSelectedCountries(['invalid', '123']), ['International']);
+
+  assert.equal(isInternationalSelection(['International']), true);
+  assert.equal(isInternationalSelection([]), true);
+  assert.equal(isInternationalSelection(['US']), false);
+});
+
+test('ALL_COUNTRIES includes core ISO-3166 regions with flags, alphabetical sort, and presets', () => {
+  const codeSet = new Set(ALL_COUNTRIES.map((c) => c.code));
+  for (const required of ['US', 'GB', 'CA', 'AU', 'DE', 'FR', 'SO', 'KE', 'NG', 'IN', 'BR', 'AE', 'SA']) {
+    assert.ok(codeSet.has(required), `Expected ${required} in ALL_COUNTRIES`);
+  }
+  assert.ok(ALL_COUNTRIES.length >= 200);
+  assert.equal(codeSet.has('EU'), false);
+  assert.equal(codeSet.has('UK'), false);
+
+  for (let i = 1; i < ALL_COUNTRIES.length; i += 1) {
+    assert.ok(
+      ALL_COUNTRIES[i - 1].name.localeCompare(ALL_COUNTRIES[i].name, 'en') <= 0,
+      `Expected alphabetical order at index ${i}`,
+    );
+  }
+
+  for (const country of ALL_COUNTRIES) {
+    assert.match(country.code, /^[A-Z]{2}$/);
+    assert.ok(country.name.length > 0);
+    assert.ok(country.flag.length > 0);
+  }
+
+  assert.deepEqual(TIER_1_CODES, ['US', 'GB', 'CA', 'AU', 'NZ']);
+  assert.deepEqual(EU_TOP_CODES, ['DE', 'FR', 'NL', 'ES', 'IT', 'SE', 'NO']);
+  assert.equal(formatCountryLabel('International'), '🌍 International');
+  assert.equal(formatCountryLabel('us'), '🇺🇸 United States (US)');
+  assert.equal(getCountryFlag('GB'), '🇬🇧');
+});
+
