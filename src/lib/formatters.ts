@@ -859,3 +859,152 @@ export function normalizeGatewayHealth(
 
   return { configured: false, enabled };
 }
+
+export const ALLOWED_SETTING_KEYS = [
+  'advertiser_config',
+  'referral_config',
+  'payout_config',
+  'daily_checkin_config',
+  'anti_fraud_config',
+  'maintenance_mode',
+  'offerwall_commission_config',
+] as const;
+export type AllowedSettingKey = (typeof ALLOWED_SETTING_KEYS)[number];
+
+export const TARGET_DEVICE_OPTIONS = [
+  { value: 'all', label: 'All Devices', badge: 'All Devices' },
+  { value: 'mobile', label: 'Mobile (Android & iOS)', badge: 'Mobile' },
+  { value: 'android', label: 'Android Only', badge: 'Android' },
+  { value: 'ios', label: 'Apple / iOS Only', badge: 'iOS' },
+  { value: 'desktop', label: 'Desktop Only', badge: 'Desktop' },
+] as const;
+export type TargetDeviceOption = (typeof TARGET_DEVICE_OPTIONS)[number]['value'];
+
+export function normalizeAllowedDevices(
+  raw: string[] | null | undefined,
+): TargetDeviceOption[] {
+  if (!Array.isArray(raw) || raw.length === 0) return ['all'];
+  const validSet = new Set<string>(TARGET_DEVICE_OPTIONS.map((opt) => opt.value));
+  const cleaned = raw
+    .map((d) => String(d ?? '').trim().toLowerCase())
+    .filter((d): d is TargetDeviceOption => validSet.has(d));
+  if (cleaned.length === 0 || cleaned.includes('all')) return ['all'];
+  return Array.from(new Set(cleaned));
+}
+
+export function toggleAllowedDeviceSelection(
+  current: string[] | null | undefined,
+  toggled: TargetDeviceOption,
+): TargetDeviceOption[] {
+  if (toggled === 'all') return ['all'];
+  const normalized = normalizeAllowedDevices(current);
+  const specific = normalized.includes('all') ? [] : [...normalized];
+  if (specific.includes(toggled)) {
+    const next = specific.filter((item) => item !== toggled);
+    return next.length > 0 ? next : ['all'];
+  }
+  return Array.from(new Set([...specific, toggled]));
+}
+
+export const DEFAULT_OFFERWALL_COMMISSION_CONFIG = {
+  default_user_share_percent: 60,
+  min_user_reward_usd: 0.001,
+  max_user_reward_usd: 500,
+  provider_user_share_overrides: {} as Record<string, number>,
+};
+
+export function validatePayoutConfig(config: Record<string, unknown>): {
+  valid: boolean;
+  error?: string;
+} {
+  const rawMin = config.min_withdrawal;
+  const minVal =
+    typeof rawMin === 'string'
+      ? rawMin.trim() === ''
+        ? Number.NaN
+        : Number(rawMin)
+      : Number(rawMin);
+
+  if (!Number.isFinite(minVal) || minVal < 0.05 || minVal > 1000) {
+    return {
+      valid: false,
+      error: 'Min Withdrawal must be a number between $0.05 and $1,000.00.',
+    };
+  }
+  return { valid: true };
+}
+
+export function validateOfferwallCommissionConfig(config: {
+  default_user_share_percent?: unknown;
+  min_user_reward_usd?: unknown;
+  max_user_reward_usd?: unknown;
+  provider_user_share_overrides?: unknown;
+}): {
+  valid: boolean;
+  title?: string;
+  error?: string;
+} {
+  const parseNum = (val: unknown): number => {
+    if (typeof val === 'string') {
+      return val.trim() === '' ? Number.NaN : Number(val);
+    }
+    return Number(val);
+  };
+
+  const sharePct = parseNum(config.default_user_share_percent);
+  if (!Number.isFinite(sharePct) || sharePct < 10 || sharePct > 100) {
+    return {
+      valid: false,
+      title: 'Invalid default user share',
+      error: 'Default User Share must be between 10% and 100% (10% minimum).',
+    };
+  }
+
+  const minReward = parseNum(config.min_user_reward_usd);
+  if (!Number.isFinite(minReward) || minReward < 0.001 || minReward > 10) {
+    return {
+      valid: false,
+      title: 'Invalid minimum user reward',
+      error: 'Min User Reward must be between $0.001 and $10.00.',
+    };
+  }
+
+  const maxReward = parseNum(config.max_user_reward_usd);
+  if (!Number.isFinite(maxReward) || maxReward < 10 || maxReward > 5000) {
+    return {
+      valid: false,
+      title: 'Invalid maximum user reward',
+      error: 'Max User Reward must be between $10.00 and $5,000.00.',
+    };
+  }
+
+  if (maxReward < minReward) {
+    return {
+      valid: false,
+      title: 'Invalid maximum user reward',
+      error: 'Max User Reward must be greater than or equal to Min User Reward.',
+    };
+  }
+
+  if (
+    config.provider_user_share_overrides &&
+    typeof config.provider_user_share_overrides === 'object' &&
+    !Array.isArray(config.provider_user_share_overrides)
+  ) {
+    for (const [providerKey, rawOverride] of Object.entries(
+      config.provider_user_share_overrides as Record<string, unknown>,
+    )) {
+      const overridePct = parseNum(rawOverride);
+      if (!Number.isFinite(overridePct) || overridePct < 10 || overridePct > 100) {
+        return {
+          valid: false,
+          title: `Invalid ${providerKey} share override`,
+          error: 'Partner commission share overrides must be between 10% and 100% (10% minimum).',
+        };
+      }
+    }
+  }
+
+  return { valid: true };
+}
+

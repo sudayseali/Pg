@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
@@ -11,6 +12,7 @@ import {
   RefreshCw,
   Save,
   Sliders,
+  Trash2,
   XCircle,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -18,7 +20,9 @@ import { useToast } from '../context/ToastContext';
 import { adminApi } from '../lib/adminApi';
 import { hasPermission } from '../lib/rbac';
 import {
+  ALLOWED_SETTING_KEYS,
   calculateCampaignUnitEconomicsPreview,
+  DEFAULT_OFFERWALL_COMMISSION_CONFIG,
   formatCoins,
   formatDateTime,
   formatMicroUsd,
@@ -27,6 +31,8 @@ import {
   StructuredApiError,
   usdToCoins,
   validateAdvertiserBillingConfig,
+  validateOfferwallCommissionConfig,
+  validatePayoutConfig,
   type IntegrationHealthInput,
 } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
@@ -42,15 +48,7 @@ import type {
   TelegramWebhookProbe,
 } from '../types/admin';
 
-const STRUCTURED_SETTING_KEYS = new Set([
-  'payout_config',
-  'referral_config',
-  'offerwall_commission_config',
-  'daily_checkin_config',
-  'maintenance_mode',
-  'anti_fraud_config',
-  'advertiser_config',
-]);
+const STRUCTURED_SETTING_KEYS = new Set<string>(ALLOWED_SETTING_KEYS);
 
 const PAYOUT_METHODS = [
   { key: 'usdt', label: 'USDT (TRC20)' },
@@ -164,6 +162,13 @@ export function SettingsPage() {
   const [newValueRaw, setNewValueRaw] = useState('{\n  \n}');
   const [createError, setCreateError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [newOverrideProviderKey, setNewOverrideProviderKey] = useState('');
+  const [newOverridePercent, setNewOverridePercent] = useState('');
+
+  const availableSettingKeys = useMemo(() => {
+    const existing = new Set(settings.map((s) => s.key));
+    return ALLOWED_SETTING_KEYS.filter((k) => !existing.has(k));
+  }, [settings]);
 
   const loadSettings = useCallback(async () => {
     if (!permitted) return;
@@ -296,6 +301,71 @@ export function SettingsPage() {
       valueToSave = parsed.value;
     }
 
+    if (item.key === 'payout_config') {
+      if (!valueToSave || typeof valueToSave !== 'object' || Array.isArray(valueToSave)) {
+        pushToast({
+          variant: 'error',
+          title: 'Invalid payout config',
+          description: 'payout_config must be a valid JSON object.',
+        });
+        return;
+      }
+      const payoutObj = asPlainObject(valueToSave);
+      const payoutCheck = validatePayoutConfig(payoutObj);
+      if (!payoutCheck.valid) {
+        pushToast({
+          variant: 'error',
+          title: 'Invalid minimum withdrawal',
+          description: payoutCheck.error,
+        });
+        return;
+      }
+      valueToSave = {
+        ...payoutObj,
+        min_withdrawal: Number(payoutObj.min_withdrawal),
+      };
+    }
+
+    if (item.key === 'offerwall_commission_config') {
+      if (!valueToSave || typeof valueToSave !== 'object' || Array.isArray(valueToSave)) {
+        pushToast({
+          variant: 'error',
+          title: 'Invalid offerwall commission config',
+          description: 'offerwall_commission_config must be a valid JSON object.',
+        });
+        return;
+      }
+      const owObj = asPlainObject(valueToSave);
+      const owCheck = validateOfferwallCommissionConfig(owObj);
+      if (!owCheck.valid) {
+        pushToast({
+          variant: 'error',
+          title: owCheck.title ?? 'Invalid commission configuration',
+          description: owCheck.error,
+        });
+        return;
+      }
+      const normalizedOverrides: Record<string, number> = {};
+      if (
+        owObj.provider_user_share_overrides &&
+        typeof owObj.provider_user_share_overrides === 'object' &&
+        !Array.isArray(owObj.provider_user_share_overrides)
+      ) {
+        for (const [k, v] of Object.entries(
+          owObj.provider_user_share_overrides as Record<string, unknown>,
+        )) {
+          normalizedOverrides[k] = Number(v);
+        }
+      }
+      valueToSave = {
+        ...owObj,
+        default_user_share_percent: Number(owObj.default_user_share_percent),
+        min_user_reward_usd: Number(owObj.min_user_reward_usd),
+        max_user_reward_usd: Number(owObj.max_user_reward_usd),
+        provider_user_share_overrides: normalizedOverrides,
+      };
+    }
+
     if (item.key === 'advertiser_config') {
       if (!valueToSave || typeof valueToSave !== 'object' || Array.isArray(valueToSave)) {
         const msg = 'advertiser_config must be a valid JSON object.';
@@ -365,8 +435,8 @@ export function SettingsPage() {
     setCreateError(null);
 
     const trimmedKey = newKey.trim();
-    if (!trimmedKey || !/^[a-zA-Z0-9_.-]+$/.test(trimmedKey)) {
-      setCreateError('Setting key must use alphanumeric characters, underscores, dots, or hyphens.');
+    if (!(ALLOWED_SETTING_KEYS as readonly string[]).includes(trimmedKey)) {
+      setCreateError('Select one of the allowed runtime setting keys.');
       return;
     }
 
@@ -377,6 +447,28 @@ export function SettingsPage() {
     }
 
     let valueToCreate = parsed.value;
+    if (trimmedKey === 'payout_config') {
+      if (!valueToCreate || typeof valueToCreate !== 'object' || Array.isArray(valueToCreate)) {
+        setCreateError('payout_config must be a JSON object.');
+        return;
+      }
+      const payoutCheck = validatePayoutConfig(asPlainObject(valueToCreate));
+      if (!payoutCheck.valid) {
+        setCreateError(payoutCheck.error ?? 'Invalid payout configuration.');
+        return;
+      }
+    }
+    if (trimmedKey === 'offerwall_commission_config') {
+      if (!valueToCreate || typeof valueToCreate !== 'object' || Array.isArray(valueToCreate)) {
+        setCreateError('offerwall_commission_config must be a JSON object.');
+        return;
+      }
+      const owCheck = validateOfferwallCommissionConfig(asPlainObject(valueToCreate));
+      if (!owCheck.valid) {
+        setCreateError(owCheck.error ?? 'Invalid offerwall commission configuration.');
+        return;
+      }
+    }
     if (trimmedKey === 'advertiser_config') {
       if (!valueToCreate || typeof valueToCreate !== 'object' || Array.isArray(valueToCreate)) {
         setCreateError('advertiser_config must be a JSON object.');
@@ -446,18 +538,27 @@ export function SettingsPage() {
               <input
                 id="set-min-withdrawal"
                 type="number"
-                min="0.01"
+                min="0.05"
+                max="1000"
                 step="0.01"
-                value={Number(obj.min_withdrawal ?? 0)}
-                onChange={(e) =>
+                value={
+                  obj.min_withdrawal === '' || obj.min_withdrawal === undefined || obj.min_withdrawal === null
+                    ? ''
+                    : Number.isFinite(Number(obj.min_withdrawal))
+                      ? String(obj.min_withdrawal)
+                      : ''
+                }
+                onChange={(e) => {
+                  const raw = e.target.value;
                   updateStructuredField(
                     item.key,
                     'min_withdrawal',
-                    Number.parseFloat(e.target.value) || 0,
-                  )
-                }
+                    raw === '' ? '' : Number.isFinite(Number(raw)) ? Number(raw) : raw,
+                  );
+                }}
                 className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
               />
+              <p className="mt-1 text-[11px] text-slate-400">Allowed: $0.05 – $1,000.00</p>
             </div>
             <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-800 bg-[#0B1120] px-3 py-2">
               <span className="font-medium text-slate-200">Withdrawals Enabled</span>
@@ -561,78 +662,217 @@ export function SettingsPage() {
     }
 
     if (item.key === 'offerwall_commission_config') {
-      const sharePct = Number(obj.default_user_share_percent ?? 70);
-      const minReward = Number(obj.min_user_reward_usd ?? 0.001);
-      const maxReward = Number(obj.max_user_reward_usd ?? 500);
+      const readNumStr = (field: string, fallback: number): string => {
+        const val = obj[field];
+        if (val === undefined || val === null) return String(fallback);
+        if (typeof val === 'string') return val;
+        return Number.isFinite(Number(val)) ? String(val) : '';
+      };
+      const shareRaw = readNumStr(
+        'default_user_share_percent',
+        DEFAULT_OFFERWALL_COMMISSION_CONFIG.default_user_share_percent,
+      );
+      const minRaw = readNumStr(
+        'min_user_reward_usd',
+        DEFAULT_OFFERWALL_COMMISSION_CONFIG.min_user_reward_usd,
+      );
+      const maxRaw = readNumStr(
+        'max_user_reward_usd',
+        DEFAULT_OFFERWALL_COMMISSION_CONFIG.max_user_reward_usd,
+      );
+      const minRewardNum = minRaw === '' ? 0 : Number(minRaw);
+      const maxRewardNum = maxRaw === '' ? 0 : Number(maxRaw);
+      const overridesObj = asPlainObject(obj.provider_user_share_overrides);
+      const overrideEntries = Object.entries(overridesObj);
+
+      const handleOwNumeric = (field: string, raw: string) => {
+        if (raw === '') {
+          updateStructuredField(item.key, field, '');
+          return;
+        }
+        const parsed = Number(raw);
+        updateStructuredField(
+          item.key,
+          field,
+          Number.isFinite(parsed) && !raw.endsWith('.') ? parsed : raw,
+        );
+      };
+
+      const handleAddOverride = () => {
+        const pKey = newOverrideProviderKey.trim().toLowerCase();
+        const pPct = Number(newOverridePercent);
+        if (!pKey || !/^[a-z0-9_-]+$/.test(pKey)) {
+          pushToast({
+            variant: 'error',
+            title: 'Invalid provider key',
+            description: 'Use lowercase letters, numbers, underscores, or hyphens.',
+          });
+          return;
+        }
+        if (!Number.isFinite(pPct) || pPct < 10 || pPct > 100) {
+          pushToast({
+            variant: 'error',
+            title: 'Invalid share override',
+            description: 'Provider share override must be between 10% and 100%.',
+          });
+          return;
+        }
+        updateStructuredField(item.key, 'provider_user_share_overrides', {
+          ...overridesObj,
+          [pKey]: pPct,
+        });
+        setNewOverrideProviderKey('');
+        setNewOverridePercent('');
+      };
+
       return (
-        <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-800 bg-[#060913] p-4 text-xs sm:grid-cols-3">
-          <div>
-            <label htmlFor="set-ow-share" className="mb-1 block font-medium text-slate-300">
-              Default User Share (%)
-            </label>
-            <input
-              id="set-ow-share"
-              type="number"
-              min="10"
-              max="100"
-              step="1"
-              value={Number.isFinite(sharePct) ? sharePct : 70}
-              onChange={(e) => {
-                const parsed = Number.parseFloat(e.target.value);
-                const clamped = Number.isFinite(parsed)
-                  ? Math.min(100, Math.max(10, parsed))
-                  : 10;
-                updateStructuredField(item.key, 'default_user_share_percent', clamped);
-              }}
-              className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
-            />
-            <p className="mt-1 text-[11px] text-slate-400">Allowed: 10% – 100%</p>
+        <div className="space-y-4 rounded-lg border border-slate-800 bg-[#060913] p-4 text-xs">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <label htmlFor="set-ow-share" className="mb-1 block font-medium text-slate-300">
+                Default User Share (%)
+              </label>
+              <input
+                id="set-ow-share"
+                type="number"
+                min="10"
+                max="100"
+                step="0.5"
+                value={shareRaw}
+                onChange={(e) => handleOwNumeric('default_user_share_percent', e.target.value)}
+                className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+              />
+              <p className="mt-1 text-[11px] text-slate-400">Allowed: 10% – 100% (default 60%)</p>
+            </div>
+            <div>
+              <label htmlFor="set-ow-min" className="mb-1 block font-medium text-slate-300">
+                Min User Reward (USD)
+              </label>
+              <input
+                id="set-ow-min"
+                type="number"
+                min="0.001"
+                max="10"
+                step="0.001"
+                value={minRaw}
+                onChange={(e) => handleOwNumeric('min_user_reward_usd', e.target.value)}
+                className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+              />
+              <p className="mt-1 text-[11px] text-slate-400">
+                $0.001 – $10 · Eq:{' '}
+                {formatCoins(usdToCoins(Number.isFinite(minRewardNum) ? minRewardNum : 0))}
+              </p>
+            </div>
+            <div>
+              <label htmlFor="set-ow-max" className="mb-1 block font-medium text-slate-300">
+                Max User Reward (USD)
+              </label>
+              <input
+                id="set-ow-max"
+                type="number"
+                min="10"
+                max="5000"
+                step="1"
+                value={maxRaw}
+                onChange={(e) => handleOwNumeric('max_user_reward_usd', e.target.value)}
+                className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
+              />
+              <p className="mt-1 text-[11px] text-slate-400">
+                $10 – $5,000 · Eq:{' '}
+                {formatCoins(usdToCoins(Number.isFinite(maxRewardNum) ? maxRewardNum : 0))}
+              </p>
+            </div>
           </div>
-          <div>
-            <label htmlFor="set-ow-min" className="mb-1 block font-medium text-slate-300">
-              Min User Reward (USD)
-            </label>
-            <input
-              id="set-ow-min"
-              type="number"
-              min="0"
-              step="0.001"
-              value={Number.isFinite(minReward) ? minReward : 0}
-              onChange={(e) =>
-                updateStructuredField(
-                  item.key,
-                  'min_user_reward_usd',
-                  Number.parseFloat(e.target.value) || 0,
-                )
-              }
-              className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
-            />
-            <p className="mt-1 text-[11px] text-slate-400">
-              Eq: {formatCoins(usdToCoins(Number.isFinite(minReward) ? minReward : 0))}
-            </p>
-          </div>
-          <div>
-            <label htmlFor="set-ow-max" className="mb-1 block font-medium text-slate-300">
-              Max User Reward (USD)
-            </label>
-            <input
-              id="set-ow-max"
-              type="number"
-              min="0.01"
-              step="1"
-              value={Number.isFinite(maxReward) ? maxReward : 500}
-              onChange={(e) =>
-                updateStructuredField(
-                  item.key,
-                  'max_user_reward_usd',
-                  Number.parseFloat(e.target.value) || 0,
-                )
-              }
-              className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"
-            />
-            <p className="mt-1 text-[11px] text-slate-400">
-              Eq: {formatCoins(usdToCoins(Number.isFinite(maxReward) ? maxReward : 0))}
-            </p>
+
+          <div className="space-y-2.5 border-t border-slate-800/80 pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-medium text-slate-300">Provider Share Overrides (%)</p>
+              <Link
+                to="/offers"
+                className="text-[11px] font-medium text-blue-400 hover:text-blue-300"
+              >
+                Manage in Offers → Commission
+              </Link>
+            </div>
+
+            {overrideEntries.length > 0 ? (
+              <div className="space-y-1.5">
+                {overrideEntries.map(([providerKey, val]) => (
+                  <div
+                    key={providerKey}
+                    className="flex items-center gap-2 rounded-lg border border-slate-800 bg-[#0B1120] px-2.5 py-1.5"
+                  >
+                    <span className="min-w-[100px] flex-1 font-mono text-[11px] text-slate-200">
+                      {providerKey}
+                    </span>
+                    <input
+                      type="number"
+                      min="10"
+                      max="100"
+                      step="0.5"
+                      aria-label={`Share override percent for ${providerKey}`}
+                      value={
+                        val === '' || val === undefined || val === null ? '' : String(val)
+                      }
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        updateStructuredField(item.key, 'provider_user_share_overrides', {
+                          ...overridesObj,
+                          [providerKey]:
+                            raw === '' ? '' : Number.isFinite(Number(raw)) ? Number(raw) : raw,
+                        });
+                      }}
+                      className="h-7 w-24 rounded border border-slate-700 bg-[#060913] px-2 font-mono text-[11px] text-slate-100"
+                    />
+                    <span className="text-[11px] text-slate-500">%</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove override for ${providerKey}`}
+                      onClick={() => {
+                        const next = { ...overridesObj };
+                        delete next[providerKey];
+                        updateStructuredField(item.key, 'provider_user_share_overrides', next);
+                      }}
+                      className="rounded p-1 text-slate-400 hover:bg-red-500/10 hover:text-red-300"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-500">
+                No per-provider overrides configured. All providers inherit the global share.
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <input
+                type="text"
+                value={newOverrideProviderKey}
+                onChange={(e) => setNewOverrideProviderKey(e.target.value)}
+                placeholder="provider_key (e.g. cpagrip)"
+                className="h-8 min-w-[150px] flex-1 rounded-md border border-slate-800 bg-[#0B1120] px-2.5 font-mono text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+              />
+              <input
+                type="number"
+                min="10"
+                max="100"
+                step="0.5"
+                value={newOverridePercent}
+                onChange={(e) => setNewOverridePercent(e.target.value)}
+                placeholder="Share %"
+                className="h-8 w-24 rounded-md border border-slate-800 bg-[#0B1120] px-2.5 font-mono text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleAddOverride}
+                className="inline-flex h-8 items-center gap-1 rounded-md border border-blue-500/40 bg-blue-500/10 px-2.5 text-[11px] font-medium text-blue-200 hover:bg-blue-500/20"
+              >
+                <Plus className="h-3 w-3" />
+                <span>Add Override</span>
+              </button>
+            </div>
           </div>
         </div>
       );
@@ -1240,6 +1480,7 @@ export function SettingsPage() {
           type="button"
           onClick={() => {
             setCreateError(null);
+            setNewKey(availableSettingKeys[0] ?? '');
             setCreateOpen(true);
           }}
           className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-500 whitespace-nowrap"
@@ -1549,23 +1790,38 @@ export function SettingsPage() {
         busy={creating}
       >
         <form onSubmit={(e) => void handleCreateSetting(e)} className="space-y-4">
-          <div>
-            <label htmlFor="new-setting-key" className="mb-1 block text-xs font-medium text-slate-300">
-              Setting Key <span className="text-red-400">*</span>
-            </label>
-            <input
-              id="new-setting-key"
-              required
-              type="text"
-              value={newKey}
-              onChange={(e) => {
-                setNewKey(e.target.value);
-                if (createError) setCreateError(null);
-              }}
-              placeholder="e.g. promo_banner_config"
-              className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
-            />
-          </div>
+          {availableSettingKeys.length === 0 ? (
+            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs text-emerald-200">
+              All 7 backend-allowed runtime setting keys already exist in{' '}
+              <span className="font-mono">app_settings</span>. Edit any existing key directly from
+              the list below.
+            </div>
+          ) : (
+            <div>
+              <label htmlFor="new-setting-key" className="mb-1 block text-xs font-medium text-slate-300">
+                Setting Key <span className="text-red-400">*</span>
+              </label>
+              <select
+                id="new-setting-key"
+                required
+                value={newKey}
+                onChange={(e) => {
+                  setNewKey(e.target.value);
+                  if (createError) setCreateError(null);
+                }}
+                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
+              >
+                {availableSettingKeys.map((key) => (
+                  <option key={key} value={key}>
+                    {key}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1 text-[11px] text-slate-400">
+                Restricted to the 7 setting keys accepted by <span className="font-mono">admin_api</span>.
+              </p>
+            </div>
+          )}
 
           <div>
             <label htmlFor="new-setting-desc" className="mb-1 block text-xs font-medium text-slate-300">
@@ -1574,10 +1830,11 @@ export function SettingsPage() {
             <input
               id="new-setting-desc"
               type="text"
+              disabled={availableSettingKeys.length === 0}
               value={newDescription}
               onChange={(e) => setNewDescription(e.target.value)}
-              placeholder="Controls promotional banner visibility in Mini App"
-              className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+              placeholder="Optional description for this runtime setting"
+              className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none disabled:opacity-50"
             />
           </div>
 
@@ -1588,14 +1845,15 @@ export function SettingsPage() {
             <textarea
               id="new-setting-val"
               required
+              disabled={availableSettingKeys.length === 0}
               rows={5}
               value={newValueRaw}
               onChange={(e) => {
                 setNewValueRaw(e.target.value);
                 if (createError) setCreateError(null);
               }}
-              placeholder='{"enabled": true} or "banner text" or 100'
-              className="w-full rounded-lg border border-slate-800 bg-[#060913] p-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+              placeholder='{"enabled": true}'
+              className="w-full rounded-lg border border-slate-800 bg-[#060913] p-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none disabled:opacity-50"
             />
           </div>
 
@@ -1619,7 +1877,7 @@ export function SettingsPage() {
             </button>
             <button
               type="submit"
-              disabled={creating}
+              disabled={creating || availableSettingKeys.length === 0}
               className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
             >
               {creating ? 'Saving...' : 'Create Setting'}

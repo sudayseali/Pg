@@ -231,9 +231,19 @@ export function AdvertisersPage() {
   // 4. Submission Oversight
   const [advSubmissions, setAdvSubmissions] = useState<AdvertiserSubmissionRecord[]>([]);
   const [advReviews, setAdvReviews] = useState<AdvertiserReviewLog[]>([]);
+  const [subStatusFilter, setSubStatusFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
+  const [subSlaOverdueOnly, setSubSlaOverdueOnly] = useState(false);
+  const [subAdvertiserFilter, setSubAdvertiserFilter] = useState('');
+  const [subTaskFilter, setSubTaskFilter] = useState('');
+  const [subPage, setSubPage] = useState(1);
+  const subLimit = 20;
+  const [subTotal, setSubTotal] = useState(0);
   const [slaHours, setSlaHours] = useState<number>(72);
   const [stalePendingCount, setStalePendingCount] = useState<number>(0);
   const [runningSlaCheck, setRunningSlaCheck] = useState(false);
+  const [slaModalOpen, setSlaModalOpen] = useState(false);
+  const [slaOverrideHours, setSlaOverrideHours] = useState('');
+  const [slaOverrideLimit, setSlaOverrideLimit] = useState('');
   const [subOversightLoading, setSubOversightLoading] = useState(false);
   const [selectedAdvSub, setSelectedAdvSub] = useState<AdvertiserSubmissionRecord | null>(null);
   const [brokenProofImgs, setBrokenProofImgs] = useState<Record<string, boolean>>({});
@@ -333,10 +343,18 @@ export function AdvertisersPage() {
     if (!canSubTab) return;
     setSubOversightLoading(true);
     try {
-      const res = await adminApi.getAdvertiserSubmissions();
+      const res = await adminApi.getAdvertiserSubmissions({
+        status: subStatusFilter === 'all' ? undefined : subStatusFilter,
+        slaOverdueOnly: subSlaOverdueOnly || undefined,
+        advertiserId: subAdvertiserFilter.trim() || undefined,
+        taskId: subTaskFilter.trim() || undefined,
+        page: subPage,
+        limit: subLimit,
+      });
       const list = res.submissions ?? [];
       setAdvSubmissions(list);
       setAdvReviews(res.reviews ?? []);
+      setSubTotal(typeof res.total === 'number' ? res.total : list.length);
       if (typeof res.slaHours === 'number' && res.slaHours > 0) {
         setSlaHours(res.slaHours);
       }
@@ -359,7 +377,15 @@ export function AdvertisersPage() {
     } finally {
       setSubOversightLoading(false);
     }
-  }, [canSubTab, pushToast]);
+  }, [
+    canSubTab,
+    subStatusFilter,
+    subSlaOverdueOnly,
+    subAdvertiserFilter,
+    subTaskFilter,
+    subPage,
+    pushToast,
+  ]);
 
   const loadWebhookLogs = useCallback(async () => {
     if (!canWebhookTab) return;
@@ -940,24 +966,65 @@ export function AdvertisersPage() {
     triggerCsvDownload('advertiser-referral-commissions.csv', buildCsvContent(headers, rows));
   }
 
-  async function handleRunSlaCheck() {
+  function openSlaCheckModal() {
+    setSlaOverrideHours(String(slaHours || 72));
+    setSlaOverrideLimit('');
+    setSlaModalOpen(true);
+  }
+
+  async function handleRunSlaCheck(e?: React.FormEvent) {
+    if (e) e.preventDefault();
     if (!canRunSlaCheck || runningSlaCheck) return;
+
+    const trimmedHours = slaOverrideHours.trim();
+    const trimmedLimit = slaOverrideLimit.trim();
+    const parsedHours = trimmedHours === '' ? undefined : Number(trimmedHours);
+    const parsedLimit = trimmedLimit === '' ? undefined : Number.parseInt(trimmedLimit, 10);
+
+    if (
+      parsedHours !== undefined &&
+      (!Number.isFinite(parsedHours) || parsedHours < 1 || parsedHours > 720)
+    ) {
+      pushToast({
+        variant: 'error',
+        title: 'Invalid SLA hours',
+        description: 'Enter a value between 1 and 720 hours (default 72h).',
+      });
+      return;
+    }
+
+    if (
+      parsedLimit !== undefined &&
+      (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 500)
+    ) {
+      pushToast({
+        variant: 'error',
+        title: 'Invalid batch limit',
+        description: 'Enter a whole number between 1 and 500.',
+      });
+      return;
+    }
+
     setRunningSlaCheck(true);
     try {
-      const res = await adminApi.runAdvertiserSlaAutoApprove();
+      const res = await adminApi.runAdvertiserSlaAutoApprove({
+        ...(parsedHours !== undefined ? { slaHours: parsedHours } : {}),
+        ...(parsedLimit !== undefined ? { limit: parsedLimit } : {}),
+      });
       const count = res.processedCount ?? 0;
       pushToast({
         variant: 'success',
-        title: '72h Auto-SLA Check Complete',
+        title: `${parsedHours ?? slaHours}h Auto-SLA Check Complete`,
         description:
           res.message ||
           `Processed ${formatNumber(count)} overdue pending submission${count === 1 ? '' : 's'}.`,
       });
+      setSlaModalOpen(false);
       await Promise.all([loadSubmissionOversight(), loadAnalytics()]);
     } catch (err) {
       pushToast({
         variant: 'error',
-        title: 'Failed to run 72h Auto-SLA check',
+        title: 'Failed to run Auto-SLA check',
         description: err instanceof Error ? err.message : undefined,
       });
     } finally {
@@ -2088,13 +2155,86 @@ export function AdvertisersPage() {
               <button
                 type="button"
                 disabled={runningSlaCheck}
-                onClick={() => void handleRunSlaCheck()}
+                onClick={openSlaCheckModal}
                 className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3.5 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-50 whitespace-nowrap"
               >
                 <Clock className={`h-3.5 w-3.5 ${runningSlaCheck ? 'animate-spin' : ''}`} />
                 <span>
                   {runningSlaCheck ? 'Running Auto-SLA...' : `Run ${slaHours}h Auto-Approve Check`}
                 </span>
+              </button>
+            ) : null}
+          </div>
+
+          <div className="fintech-card flex flex-wrap items-center gap-3 rounded-xl p-3.5">
+            <select
+              aria-label="Filter advertiser submissions by status"
+              value={subStatusFilter}
+              onChange={(e) => {
+                setSubStatusFilter(e.target.value as 'all' | 'pending' | 'approved' | 'rejected');
+                setSubPage(1);
+              }}
+              className="h-9 rounded-lg border border-slate-800 bg-[#060913] px-3 text-xs text-slate-200 focus:border-blue-500 focus:outline-none"
+            >
+              <option value="all">All Statuses</option>
+              <option value="pending">Pending</option>
+              <option value="approved">Approved</option>
+              <option value="rejected">Rejected</option>
+            </select>
+
+            <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-slate-800 bg-[#060913] px-3 text-xs font-medium text-slate-200 hover:border-slate-700">
+              <input
+                type="checkbox"
+                checked={subSlaOverdueOnly}
+                onChange={(e) => {
+                  setSubSlaOverdueOnly(e.target.checked);
+                  setSubPage(1);
+                }}
+                className="h-3.5 w-3.5 accent-amber-500"
+              />
+              <span>SLA Overdue Only</span>
+            </label>
+
+            <input
+              type="text"
+              value={subAdvertiserFilter}
+              onChange={(e) => {
+                setSubAdvertiserFilter(e.target.value);
+                setSubPage(1);
+              }}
+              placeholder="Filter by Advertiser ID..."
+              aria-label="Filter by advertiser ID"
+              className="h-9 w-48 rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+            />
+
+            <input
+              type="text"
+              value={subTaskFilter}
+              onChange={(e) => {
+                setSubTaskFilter(e.target.value);
+                setSubPage(1);
+              }}
+              placeholder="Filter by Task ID..."
+              aria-label="Filter by task ID"
+              className="h-9 w-48 rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+            />
+
+            {(subStatusFilter !== 'all' ||
+              subSlaOverdueOnly ||
+              subAdvertiserFilter ||
+              subTaskFilter) ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setSubStatusFilter('all');
+                  setSubSlaOverdueOnly(false);
+                  setSubAdvertiserFilter('');
+                  setSubTaskFilter('');
+                  setSubPage(1);
+                }}
+                className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-700 px-3 text-xs text-slate-300 hover:bg-slate-800"
+              >
+                Reset
               </button>
             ) : null}
           </div>
@@ -2179,6 +2319,13 @@ export function AdvertisersPage() {
                   })}
                 </div>
               )}
+              <Pagination
+                page={subPage}
+                limit={subLimit}
+                total={subTotal}
+                onPageChange={setSubPage}
+                disabled={subOversightLoading}
+              />
             </div>
 
             <div className="fintech-card rounded-xl p-5 lg:col-span-5">
@@ -4033,6 +4180,81 @@ export function AdvertisersPage() {
             </div>
           </form>
         ) : null}
+      </Modal>
+
+      {/* Run Advertiser SLA Auto-Approve Confirmation Modal */}
+      <Modal
+        open={slaModalOpen}
+        title="Run SLA Auto-Approve Check"
+        subtitle={`Auto-approve overdue pending advertiser submissions (default: ${slaHours}h SLA)`}
+        onClose={() => {
+          if (!runningSlaCheck) setSlaModalOpen(false);
+        }}
+        busy={runningSlaCheck}
+      >
+        <form onSubmit={(e) => void handleRunSlaCheck(e)} className="space-y-4">
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-200">
+            This will process unreviewed pending advertiser submissions that have exceeded the SLA
+            window and credit workers from reserved campaign escrow. Default SLA policy is{' '}
+            <span className="font-mono font-semibold">{slaHours || 72}h</span>.
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="sla-hours-input" className="mb-1 block text-xs font-medium text-slate-300">
+                SLA Window (Hours, optional)
+              </label>
+              <input
+                id="sla-hours-input"
+                type="number"
+                min="1"
+                max="720"
+                step="1"
+                value={slaOverrideHours}
+                onChange={(e) => setSlaOverrideHours(e.target.value)}
+                placeholder="72"
+                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+              />
+              <p className="mt-1 text-[11px] text-slate-400">Default: 72 hours</p>
+            </div>
+            <div>
+              <label htmlFor="sla-limit-input" className="mb-1 block text-xs font-medium text-slate-300">
+                Max Batch Limit (optional)
+              </label>
+              <input
+                id="sla-limit-input"
+                type="number"
+                min="1"
+                max="500"
+                step="1"
+                value={slaOverrideLimit}
+                onChange={(e) => setSlaOverrideLimit(e.target.value)}
+                placeholder="Server default"
+                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+              />
+              <p className="mt-1 text-[11px] text-slate-400">Leave blank for default batch size</p>
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-3 pt-1">
+            <button
+              type="button"
+              disabled={runningSlaCheck}
+              onClick={() => setSlaModalOpen(false)}
+              className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={runningSlaCheck}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
+            >
+              <Clock className={`h-3.5 w-3.5 ${runningSlaCheck ? 'animate-spin' : ''}`} />
+              <span>{runningSlaCheck ? 'Processing...' : 'Confirm & Run SLA Check'}</span>
+            </button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

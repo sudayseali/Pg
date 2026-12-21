@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, Download, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, Search, SlidersHorizontal, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { adminApi } from '../lib/adminApi';
@@ -69,6 +69,12 @@ export function AuditLogsPage() {
   const [filterAction, setFilterAction] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+  const [actorId, setActorId] = useState('');
+  const [actorType, setActorType] = useState('');
+  const [targetType, setTargetType] = useState('');
+  const [targetId, setTargetId] = useState('');
+  const [ipAddress, setIpAddress] = useState('');
 
   const loadLogs = useCallback(async () => {
     if (!permitted) return;
@@ -81,6 +87,11 @@ export function AuditLogsPage() {
         filterAction: filterAction.trim() || undefined,
         dateFrom: dateFrom || undefined,
         dateTo: dateTo || undefined,
+        actorId: actorId.trim() || undefined,
+        actorType: actorType.trim() || undefined,
+        targetType: targetType.trim() || undefined,
+        targetId: targetId.trim() || undefined,
+        ipAddress: ipAddress.trim() || undefined,
       });
       setLogs(res.logs ?? []);
       setTotal(res.total ?? 0);
@@ -93,7 +104,20 @@ export function AuditLogsPage() {
     } finally {
       setLoading(false);
     }
-  }, [permitted, page, activeSearch, filterAction, dateFrom, dateTo, pushToast]);
+  }, [
+    permitted,
+    page,
+    activeSearch,
+    filterAction,
+    dateFrom,
+    dateTo,
+    actorId,
+    actorType,
+    targetType,
+    targetId,
+    ipAddress,
+    pushToast,
+  ]);
 
   useEffect(() => {
     void loadLogs();
@@ -119,6 +143,11 @@ export function AuditLogsPage() {
     setFilterAction('');
     setDateFrom('');
     setDateTo('');
+    setActorId('');
+    setActorType('');
+    setTargetType('');
+    setTargetId('');
+    setIpAddress('');
     setPage(1);
   }
 
@@ -151,7 +180,10 @@ export function AuditLogsPage() {
     }
   }
 
-  const hasFilters = Boolean(activeSearch || filterAction || dateFrom || dateTo);
+  const hasAdvancedFilters = Boolean(actorId || actorType || targetType || targetId || ipAddress);
+  const hasFilters = Boolean(
+    activeSearch || filterAction || dateFrom || dateTo || hasAdvancedFilters,
+  );
 
   return (
     <div className="space-y-6">
@@ -259,6 +291,20 @@ export function AuditLogsPage() {
         </div>
 
         <button
+          type="button"
+          onClick={() => setShowAdvancedFilters((prev) => !prev)}
+          aria-expanded={showAdvancedFilters}
+          className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
+            showAdvancedFilters || hasAdvancedFilters
+              ? 'border-blue-500/40 bg-blue-500/10 text-blue-200'
+              : 'border-slate-700 text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          <span>Advanced Filters</span>
+        </button>
+
+        <button
           type="submit"
           className="h-9 rounded-lg bg-blue-600 px-3.5 text-xs font-semibold text-white hover:bg-blue-500"
         >
@@ -274,6 +320,108 @@ export function AuditLogsPage() {
             <X className="h-3.5 w-3.5" />
             <span>Reset</span>
           </button>
+        ) : null}
+
+        {showAdvancedFilters ? (
+          <div className="mt-1 grid w-full grid-cols-1 gap-3 border-t border-slate-800/80 pt-3 sm:grid-cols-2 lg:grid-cols-5">
+            <div>
+              <label htmlFor="audit-actor-type" className="mb-1 block text-[11px] font-medium text-slate-400">
+                Actor Type
+              </label>
+              <select
+                id="audit-actor-type"
+                value={actorType}
+                onChange={(e) => {
+                  setActorType(e.target.value);
+                  setPage(1);
+                }}
+                className="h-9 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
+              >
+                <option value="">All actor types</option>
+                <option value="admin">Admin</option>
+                <option value="advertiser">Advertiser</option>
+                <option value="user">User</option>
+                <option value="system">System</option>
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="audit-actor-id" className="mb-1 block text-[11px] font-medium text-slate-400">
+                Actor ID
+              </label>
+              <input
+                id="audit-actor-id"
+                type="text"
+                value={actorId}
+                onChange={(e) => {
+                  setActorId(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="UUID or ID..."
+                className="h-9 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="audit-target-type" className="mb-1 block text-[11px] font-medium text-slate-400">
+                Target Type
+              </label>
+              <select
+                id="audit-target-type"
+                value={targetType}
+                onChange={(e) => {
+                  setTargetType(e.target.value);
+                  setPage(1);
+                }}
+                className="h-9 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
+              >
+                <option value="">All target types</option>
+                <option value="user">User</option>
+                <option value="advertiser">Advertiser</option>
+                <option value="campaign">Campaign</option>
+                <option value="task">Task</option>
+                <option value="submission">Submission</option>
+                <option value="withdrawal">Withdrawal</option>
+                <option value="setting">Setting</option>
+                <option value="offer_provider">Offer Provider</option>
+                <option value="admin">Admin</option>
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="audit-target-id" className="mb-1 block text-[11px] font-medium text-slate-400">
+                Target ID
+              </label>
+              <input
+                id="audit-target-id"
+                type="text"
+                value={targetId}
+                onChange={(e) => {
+                  setTargetId(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Target UUID or key..."
+                className="h-9 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="audit-ip" className="mb-1 block text-[11px] font-medium text-slate-400">
+                IP Address
+              </label>
+              <input
+                id="audit-ip"
+                type="text"
+                value={ipAddress}
+                onChange={(e) => {
+                  setIpAddress(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="e.g. 203.0.113.10"
+                className="h-9 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+          </div>
         ) : null}
       </form>
 

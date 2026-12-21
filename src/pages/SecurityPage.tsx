@@ -141,6 +141,7 @@ export function SecurityPage() {
   const [exportingReport, setExportingReport] = useState<'csv' | 'json' | null>(null);
   const [clusterTarget, setClusterTarget] = useState<ClusterSuspendTarget | null>(null);
   const [suspendReason, setSuspendReason] = useState('');
+  const [clusterAppealAllowed, setClusterAppealAllowed] = useState(true);
   const [suspendError, setSuspendError] = useState<string | null>(null);
   const [suspendingCluster, setSuspendingCluster] = useState(false);
 
@@ -266,6 +267,7 @@ export function SecurityPage() {
   function openSuspendModal(target: ClusterSuspendTarget, defaultReason: string) {
     setClusterTarget(target);
     setSuspendReason(defaultReason);
+    setClusterAppealAllowed(true);
     setSuspendError(null);
   }
 
@@ -288,6 +290,7 @@ export function SecurityPage() {
       const res = await adminApi.suspendFraudCluster({
         userIds: clusterTarget.userIds,
         reason: trimmed,
+        appealAllowed: clusterAppealAllowed,
       });
       pushToast({
         variant: 'success',
@@ -2147,6 +2150,21 @@ export function SecurityPage() {
                 className="w-full rounded-lg border border-slate-800 bg-[#060913] p-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
               />
             </div>
+
+            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-slate-800 bg-[#060913] px-3.5 py-2.5 text-xs">
+              <div>
+                <p className="font-medium text-slate-200">Allow Appeal</p>
+                <p className="text-[11px] text-slate-400">
+                  Permit suspended users in this cluster to submit an appeal review request.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={clusterAppealAllowed}
+                onChange={(e) => setClusterAppealAllowed(e.target.checked)}
+                className="h-4 w-4 shrink-0 accent-blue-600"
+              />
+            </label>
 
             {suspendError ? (
               <div className="rounded-lg border border-red-500/40 bg-red-950/50 px-3 py-2 text-xs text-red-300">

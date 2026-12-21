@@ -6,9 +6,11 @@ import {
   DollarSign,
   Eye,
   KeyRound,
+  Monitor,
   RefreshCw,
   Search,
   ShieldAlert,
+  Smartphone,
   UserCheck,
   Users,
   XCircle,
@@ -30,6 +32,7 @@ import {
   usdToCoins,
   validateBalanceAdjustment,
 } from '../lib/formatters';
+import { getCountryFlag, getCountryName } from '../lib/countries';
 import { AccessDenied } from '../components/ui/AccessDenied';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { Pagination } from '../components/ui/Pagination';
@@ -431,6 +434,7 @@ export function UsersPage() {
                 <tr>
                   <th className="px-5 py-3">User</th>
                   <th className="px-5 py-3">Telegram ID</th>
+                  <th className="px-5 py-3">Geo / Device</th>
                   <th className="px-5 py-3 text-right">Wallet Balance</th>
                   <th className="px-5 py-3 text-right">Total Earned</th>
                   <th className="px-5 py-3">Status</th>
@@ -451,6 +455,42 @@ export function UsersPage() {
                     </td>
                     <td className="px-5 py-3.5 font-mono text-xs text-slate-300">
                       {u.telegram_id ?? '—'}
+                    </td>
+                    <td className="px-5 py-3.5 text-xs">
+                      {u.last_country_code || u.last_device ? (
+                        <div
+                          title={
+                            u.last_device_updated_at
+                              ? `Last seen: ${formatDateTime(u.last_device_updated_at)}`
+                              : 'Telemetry recorded'
+                          }
+                          className="flex flex-wrap items-center gap-1.5"
+                        >
+                          {u.last_country_code ? (
+                            <span
+                              title={getCountryName(u.last_country_code)}
+                              className="inline-flex items-center gap-1 rounded border border-slate-700/80 bg-slate-900/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-200 whitespace-nowrap"
+                            >
+                              <span aria-hidden="true">
+                                {getCountryFlag(u.last_country_code)}
+                              </span>
+                              <span>{u.last_country_code.toUpperCase()}</span>
+                            </span>
+                          ) : null}
+                          {u.last_device ? (
+                            <span className="inline-flex items-center gap-1 rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium capitalize text-sky-300 whitespace-nowrap">
+                              {u.last_device === 'desktop' ? (
+                                <Monitor className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                              ) : (
+                                <Smartphone className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                              )}
+                              <span>{u.last_device === 'ios' ? 'iOS' : u.last_device}</span>
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : (
+                        <span className="text-slate-500">—</span>
+                      )}
                     </td>
                     <td className="px-5 py-3.5 text-right font-mono tabular-nums">
                       <p className="font-semibold text-slate-100">
@@ -685,6 +725,39 @@ export function UsersPage() {
                     <span className="font-mono text-slate-200">
                       {formatDateTime(profileUser.last_active_at)}
                     </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 sm:col-span-2">
+                    <span className="text-slate-400">Targeting Telemetry:</span>
+                    {profileUser.last_country_code ? (
+                      <span
+                        title={getCountryName(profileUser.last_country_code)}
+                        className="inline-flex items-center gap-1 rounded border border-slate-700/80 bg-slate-900/90 px-1.5 py-0.5 font-mono text-[11px] text-slate-200 whitespace-nowrap"
+                      >
+                        <span aria-hidden="true">
+                          {getCountryFlag(profileUser.last_country_code)}
+                        </span>
+                        <span>{profileUser.last_country_code.toUpperCase()}</span>
+                      </span>
+                    ) : (
+                      <span className="text-slate-500">Country unknown</span>
+                    )}
+                    {profileUser.last_device ? (
+                      <span className="inline-flex items-center gap-1 rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[11px] font-medium capitalize text-sky-300 whitespace-nowrap">
+                        {profileUser.last_device === 'desktop' ? (
+                          <Monitor className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <Smartphone className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        )}
+                        <span>{profileUser.last_device === 'ios' ? 'iOS' : profileUser.last_device}</span>
+                      </span>
+                    ) : (
+                      <span className="text-slate-500">· Device unknown</span>
+                    )}
+                    {profileUser.last_device_updated_at ? (
+                      <span className="font-mono text-[11px] text-slate-500">
+                        · Seen {formatDateTime(profileUser.last_device_updated_at)}
+                      </span>
+                    ) : null}
                   </div>
                   {profileUser.status !== 'active' ||
                   profileUser.suspension_case_id ||

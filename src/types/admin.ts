@@ -157,6 +157,9 @@ export interface AppUser {
   suspension_notes?: string | null;
   referral_code?: string | null;
   referred_by?: string | null;
+  last_country_code?: string | null;
+  last_device?: 'android' | 'ios' | 'desktop' | null;
+  last_device_updated_at?: string | null;
   created_at: string;
   last_active_at?: string | null;
 }

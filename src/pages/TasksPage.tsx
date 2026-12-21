@@ -40,10 +40,14 @@ import {
   isSafeHttpUrl,
   MAX_BATCH_REJECT_IDS,
   normalizeCpaNetwork,
+  normalizeAllowedDevices,
   normalizeTaskCategory,
   parseAutoTelegramProof,
   parseJobLengthMinutes,
+  TARGET_DEVICE_OPTIONS,
   TASK_CATEGORIES,
+  toggleAllowedDeviceSelection,
+  type TargetDeviceOption,
   type TaskCategoryOption,
   validateBatchRejectSelection,
   validateTelegramChatId,
@@ -75,25 +79,6 @@ const DEFAULT_CPA_PROOF_INSTRUCTIONS =
 type TasksSubTab = 'tasks' | 'submissions';
 type SubmissionFilter = 'pending' | 'approved' | 'rejected' | 'all';
 type TaskStatusFilter = 'all' | 'active' | 'paused' | 'completed' | 'archived';
-
-const TARGET_DEVICE_OPTIONS = [
-  { value: 'all', label: 'All Devices', badge: 'All Devices' },
-  { value: 'mobile', label: 'Mobile (Android & iOS)', badge: 'Mobile' },
-  { value: 'android', label: 'Android Only', badge: 'Android' },
-  { value: 'ios', label: 'Apple / iOS Only', badge: 'iOS' },
-  { value: 'desktop', label: 'Desktop Only', badge: 'Desktop' },
-] as const;
-type TargetDeviceOption = (typeof TARGET_DEVICE_OPTIONS)[number]['value'];
-
-function normalizeAllowedDevices(raw: string[] | null | undefined): TargetDeviceOption[] {
-  if (!Array.isArray(raw) || raw.length === 0) return ['all'];
-  const validSet = new Set<string>(TARGET_DEVICE_OPTIONS.map((opt) => opt.value));
-  const cleaned = raw
-    .map((d) => String(d ?? '').trim().toLowerCase())
-    .filter((d): d is TargetDeviceOption => validSet.has(d));
-  if (cleaned.length === 0 || cleaned.includes('all')) return ['all'];
-  return Array.from(new Set(cleaned));
-}
 
 function getDeviceBadgeLabel(device: string): string {
   const normalized = device.trim().toLowerCase();
@@ -153,7 +138,7 @@ export function TasksPage() {
     verificationChatId: string;
     cpaNetwork: string;
     allowedCountries: string[];
-    targetDevice: TargetDeviceOption;
+    allowedDevices: TargetDeviceOption[];
   }>({
     title: '',
     description: '',
@@ -167,7 +152,7 @@ export function TasksPage() {
     verificationChatId: '',
     cpaNetwork: 'cpa',
     allowedCountries: ['International'],
-    targetDevice: 'all',
+    allowedDevices: ['all'],
   });
   const [showAutoProofField, setShowAutoProofField] = useState(false);
   const [chatIdError, setChatIdError] = useState<string | null>(null);
@@ -190,7 +175,7 @@ export function TasksPage() {
     verificationChatId: string;
     cpaNetwork: string;
     allowedCountries: string[];
-    targetDevice: TargetDeviceOption;
+    allowedDevices: TargetDeviceOption[];
     status: 'active' | 'paused' | 'completed' | 'archived';
   }>({
     title: '',
@@ -205,7 +190,7 @@ export function TasksPage() {
     verificationChatId: '',
     cpaNetwork: 'cpa',
     allowedCountries: ['International'],
-    targetDevice: 'all',
+    allowedDevices: ['all'],
     status: 'active',
   });
   const [editChatIdError, setEditChatIdError] = useState<string | null>(null);
@@ -218,6 +203,10 @@ export function TasksPage() {
 
   // Submissions state
   const [subFilter, setSubFilter] = useState<SubmissionFilter>('pending');
+  const [subOnlyDuplicates, setSubOnlyDuplicates] = useState(false);
+  const [subSearchInput, setSubSearchInput] = useState('');
+  const [subSearch, setSubSearch] = useState('');
+  const [subTaskFilter, setSubTaskFilter] = useState<{ id: string; title?: string } | null>(null);
   const [subPage, setSubPage] = useState(1);
   const subLimit = 15;
   const [submissions, setSubmissions] = useState<TaskSubmission[]>([]);
@@ -273,6 +262,19 @@ export function TasksPage() {
     }
   }, [canManageTasks, taskSearch, taskStatusFilter, taskPage, pushToast]);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const next = subSearchInput.trim();
+      setSubSearch((prev) => {
+        if (prev === next) return prev;
+        setSubPage(1);
+        setSelectedBatchIds([]);
+        return next;
+      });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [subSearchInput]);
+
   const loadSubmissions = useCallback(async () => {
     if (!canReviewSubmissions) return;
     setSubsLoading(true);
@@ -281,6 +283,9 @@ export function TasksPage() {
         status: subFilter,
         page: subPage,
         limit: subLimit,
+        onlyDuplicates: subOnlyDuplicates || undefined,
+        taskId: subTaskFilter?.id || undefined,
+        search: subSearch || undefined,
       });
       const list = res.submissions ?? [];
       setSubmissions(list);
@@ -304,7 +309,15 @@ export function TasksPage() {
     } finally {
       setSubsLoading(false);
     }
-  }, [canReviewSubmissions, subFilter, subPage, pushToast]);
+  }, [
+    canReviewSubmissions,
+    subFilter,
+    subPage,
+    subOnlyDuplicates,
+    subTaskFilter?.id,
+    subSearch,
+    pushToast,
+  ]);
 
   useEffect(() => {
     if (subTab === 'tasks') void loadTasks();
@@ -533,7 +546,7 @@ export function TasksPage() {
 
     setCreating(true);
     try {
-      await adminApi.createTask({
+      const createRes = await adminApi.createTask({
         title: taskForm.title.trim(),
         description: taskForm.description.trim(),
         category: normalizeTaskCategory(taskForm.category),
@@ -547,12 +560,16 @@ export function TasksPage() {
         verificationChatId: normalizedChatId,
         ...(normalizedCpaNetwork ? { cpaNetwork: normalizedCpaNetwork } : {}),
         allowedCountries: normalizedCountries,
-        allowedDevices: [taskForm.targetDevice],
+        allowedDevices: normalizeAllowedDevices(taskForm.allowedDevices),
       });
+      const alertedCount = createRes.alertedUsers;
       pushToast({
         variant: 'success',
         title: 'Micro-task created',
-        description: `Published with ${formatCoins(rewardCoinsNum)} reward and Telegram alert triggered.`,
+        description:
+          typeof alertedCount === 'number'
+            ? `Published with ${formatCoins(rewardCoinsNum)} reward · ${formatNumber(alertedCount)} user${alertedCount === 1 ? '' : 's'} notified via Telegram`
+            : `Published with ${formatCoins(rewardCoinsNum)} reward and Telegram alert triggered.`,
       });
       setCreateOpen(false);
       setShowAutoProofField(false);
@@ -572,7 +589,7 @@ export function TasksPage() {
         verificationChatId: '',
         cpaNetwork: 'cpa',
         allowedCountries: ['International'],
-        targetDevice: 'all',
+        allowedDevices: ['all'],
       });
       await Promise.all([loadTasks(), refreshAdminData()]);
     } catch (err) {
@@ -667,7 +684,7 @@ export function TasksPage() {
       verificationChatId: task.verification_chat_id ?? '',
       cpaNetwork: normalizeCpaNetwork(task.cpa_network),
       allowedCountries: normalizeSelectedCountries(task.allowed_countries),
-      targetDevice: normalizeAllowedDevices(task.allowed_devices)[0] ?? 'all',
+      allowedDevices: normalizeAllowedDevices(task.allowed_devices),
       status: task.status ?? 'active',
     });
   }
@@ -767,7 +784,7 @@ export function TasksPage() {
         jobLength: parsedMinutes ?? (editForm.jobLength.trim() || undefined),
         proofInstructions: editForm.proofInstructions.trim() || undefined,
         allowedCountries: normalizedCountries,
-        allowedDevices: [editForm.targetDevice],
+        allowedDevices: normalizeAllowedDevices(editForm.allowedDevices),
         status: editForm.status,
       });
       pushToast({
@@ -1168,6 +1185,24 @@ export function TasksPage() {
                               <span>Inspect</span>
                             </button>
 
+                            {canReviewSubmissions ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSubTaskFilter({ id: task.id, title: task.title });
+                                  setSubFilter('all');
+                                  setSubPage(1);
+                                  setSelectedBatchIds([]);
+                                  setSubTab('submissions');
+                                }}
+                                title="Filter submissions for this task"
+                                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-[#060913] px-2 py-1 text-xs font-medium text-slate-300 hover:border-blue-500/50 hover:text-sky-300"
+                              >
+                                <CheckCircle2 className="h-3 w-3" />
+                                <span>Proofs</span>
+                              </button>
+                            ) : null}
+
                             <button
                               type="button"
                               onClick={() => openEditTaskModal(task)}
@@ -1268,26 +1303,74 @@ export function TasksPage() {
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0B1120] p-1">
-              {(['pending', 'approved', 'rejected', 'all'] as SubmissionFilter[]).map((f) => (
-                <button
-                  key={f}
-                  type="button"
-                  onClick={() => {
-                    setSubFilter(f);
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0B1120] p-1">
+                {(['pending', 'approved', 'rejected', 'all'] as SubmissionFilter[]).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => {
+                      setSubFilter(f);
+                      setSubPage(1);
+                      setSelectedBatchIds([]);
+                    }}
+                    className={`rounded-md px-3 py-1.5 text-xs font-medium capitalize transition-colors ${
+                      subFilter === f
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-400 hover:text-slate-100'
+                    }`}
+                  >
+                    {f}
+                  </button>
+                ))}
+              </div>
+
+              <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-slate-800 bg-[#0B1120] px-3 text-xs font-medium text-slate-200 hover:border-slate-700">
+                <input
+                  type="checkbox"
+                  checked={subOnlyDuplicates}
+                  onChange={(e) => {
+                    setSubOnlyDuplicates(e.target.checked);
                     setSubPage(1);
                     setSelectedBatchIds([]);
                   }}
-                  className={`rounded-md px-3 py-1.5 text-xs font-medium capitalize transition-colors ${
-                    subFilter === f
-                      ? 'bg-blue-600 text-white'
-                      : 'text-slate-400 hover:text-slate-100'
-                  }`}
-                >
-                  {f}
-                </button>
-              ))}
+                  className="h-3.5 w-3.5 accent-amber-500"
+                />
+                <span>Only Duplicates</span>
+              </label>
+
+              <div className="relative w-56 sm:w-64">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                <input
+                  type="search"
+                  value={subSearchInput}
+                  onChange={(e) => setSubSearchInput(e.target.value)}
+                  placeholder="Search user, TG ID, or proof..."
+                  aria-label="Search task submissions"
+                  className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] pl-8 pr-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+
+              {subTaskFilter ? (
+                <span className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-blue-500/40 bg-blue-500/10 px-2.5 text-xs text-blue-200">
+                  <span className="max-w-[160px] truncate">
+                    Task: <span className="font-mono">{subTaskFilter.title || subTaskFilter.id.slice(0, 8)}</span>
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Clear task filter"
+                    onClick={() => {
+                      setSubTaskFilter(null);
+                      setSubPage(1);
+                      setSelectedBatchIds([]);
+                    }}
+                    className="rounded p-0.5 text-blue-300 hover:bg-blue-500/20 hover:text-white"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ) : null}
             </div>
 
             {selectedBatchIds.length > 0 ? (
@@ -1866,28 +1949,45 @@ export function TasksPage() {
             </div>
 
             <div>
-              <label htmlFor="task-devices" className="mb-1 block text-xs font-medium text-slate-300">
-                Target Devices
-              </label>
-              <select
-                id="task-devices"
-                value={taskForm.targetDevice}
-                onChange={(e) =>
-                  setTaskForm((p) => ({
-                    ...p,
-                    targetDevice: e.target.value as TargetDeviceOption,
-                  }))
-                }
-                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
+              <p className="mb-1 block text-xs font-medium text-slate-300">Target Devices</p>
+              <div
+                role="group"
+                aria-label="Target Devices"
+                className="flex flex-wrap gap-1.5 rounded-lg border border-slate-800 bg-[#060913] p-2"
               >
-                {TARGET_DEVICE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                {TARGET_DEVICE_OPTIONS.map((opt) => {
+                  const selected = taskForm.allowedDevices.includes(opt.value);
+                  return (
+                    <label
+                      key={opt.value}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                        selected
+                          ? 'border-sky-500/50 bg-sky-500/15 text-sky-200'
+                          : 'border-slate-800 bg-[#0B1120] text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selected}
+                        onChange={() =>
+                          setTaskForm((p) => ({
+                            ...p,
+                            allowedDevices: toggleAllowedDeviceSelection(
+                              p.allowedDevices,
+                              opt.value,
+                            ),
+                          }))
+                        }
+                        className="sr-only"
+                      />
+                      {selected ? <Check className="h-3 w-3 shrink-0" aria-hidden="true" /> : null}
+                      <span>{opt.badge}</span>
+                    </label>
+                  );
+                })}
+              </div>
               <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-                Restrict visibility and claims to matching user devices.
+                Select one or more devices. Choosing All Devices clears specific limits.
               </p>
             </div>
           </div>
@@ -2382,28 +2482,45 @@ export function TasksPage() {
             </div>
 
             <div>
-              <label htmlFor="edit-task-devices" className="mb-1 block text-xs font-medium text-slate-300">
-                Target Devices
-              </label>
-              <select
-                id="edit-task-devices"
-                value={editForm.targetDevice}
-                onChange={(e) =>
-                  setEditForm((p) => ({
-                    ...p,
-                    targetDevice: e.target.value as TargetDeviceOption,
-                  }))
-                }
-                className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
+              <p className="mb-1 block text-xs font-medium text-slate-300">Target Devices</p>
+              <div
+                role="group"
+                aria-label="Edit Target Devices"
+                className="flex flex-wrap gap-1.5 rounded-lg border border-slate-800 bg-[#060913] p-2"
               >
-                {TARGET_DEVICE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                {TARGET_DEVICE_OPTIONS.map((opt) => {
+                  const selected = editForm.allowedDevices.includes(opt.value);
+                  return (
+                    <label
+                      key={opt.value}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                        selected
+                          ? 'border-sky-500/50 bg-sky-500/15 text-sky-200'
+                          : 'border-slate-800 bg-[#0B1120] text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selected}
+                        onChange={() =>
+                          setEditForm((p) => ({
+                            ...p,
+                            allowedDevices: toggleAllowedDeviceSelection(
+                              p.allowedDevices,
+                              opt.value,
+                            ),
+                          }))
+                        }
+                        className="sr-only"
+                      />
+                      {selected ? <Check className="h-3 w-3 shrink-0" aria-hidden="true" /> : null}
+                      <span>{opt.badge}</span>
+                    </label>
+                  );
+                })}
+              </div>
               <p className="mt-1 text-[11px] text-slate-400">
-                Restrict visibility and claims to matching user devices.
+                Select one or more devices. Choosing All Devices clears specific limits.
               </p>
             </div>
           </div>

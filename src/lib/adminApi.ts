@@ -250,6 +250,8 @@ export const adminApi = {
     status: 'pending' | 'processing' | 'completed' | 'rejected' | 'all';
     page: number;
     limit: number;
+    method?: string;
+    search?: string;
   }) => callAdminApi<PaginatedWithdrawalsResponse>('get_withdrawals', params),
 
   approveWithdrawal: (params: { withdrawalId: string; txHash?: string; note?: string }) =>
@@ -286,7 +288,7 @@ export const adminApi = {
     cpaNetwork?: string;
     allowedCountries?: string[];
     allowedDevices?: string[];
-  }) => callAdminApi<{ task: MicroTask }>('create_task', params),
+  }) => callAdminApi<{ task: MicroTask; alertedUsers?: number }>('create_task', params),
 
   updateTask: (params: {
     taskId: string;
@@ -324,6 +326,10 @@ export const adminApi = {
     status: 'pending' | 'approved' | 'rejected' | 'all';
     page: number;
     limit: number;
+    onlyDuplicates?: boolean;
+    taskId?: string;
+    userId?: string;
+    search?: string;
   }) => callAdminApi<PaginatedSubmissionsResponse>('get_submissions', params),
 
   reviewSubmission: (params: {
@@ -359,6 +365,7 @@ export const adminApi = {
 
   updateOfferProvider: (params: {
     providerKey: string;
+    displayName?: string;
     status?: string;
     isVisible?: boolean;
     apiEnabled?: boolean;
@@ -366,6 +373,7 @@ export const adminApi = {
     syncEnabled?: boolean;
     commissionOverridePercent?: number | null;
     hostedWallUrlTemplate?: string | null;
+    note?: string;
   }) => callAdminApi<{ provider: OfferProvider | unknown }>('update_offer_provider', params),
 
   updateCommissionConfig: (params: OfferCommissionConfig) =>
@@ -415,7 +423,7 @@ export const adminApi = {
   getSettings: () => callAdminApi<{ settings: AppSettingItem[] }>('get_settings'),
 
   updateSetting: (params: { key: string; value: unknown; description?: string }) =>
-    callAdminApi<{ setting: AppSettingItem }>('update_setting', params),
+    callAdminApi<{ message: string; value: unknown }>('update_setting', params),
 
   getAuditLogs: (params: {
     page: number;
@@ -424,6 +432,11 @@ export const adminApi = {
     filterAction?: string;
     dateFrom?: string;
     dateTo?: string;
+    actorId?: string;
+    actorType?: string;
+    targetType?: string;
+    targetId?: string;
+    ipAddress?: string;
   }) => callAdminApi<PaginatedAuditLogsResponse>('get_audit_logs', params),
 
   getAdmins: () => callAdminApi<{ admins: AdminTeamMember[] }>('get_admins'),
@@ -511,13 +524,23 @@ export const adminApi = {
       reconciliations: PaymentReconciliationLog[];
     }>('get_advertiser_deposits', params ?? {}),
 
-  getAdvertiserSubmissions: () =>
+  getAdvertiserSubmissions: (params?: {
+    advertiserId?: string;
+    taskId?: string;
+    status?: 'pending' | 'approved' | 'rejected' | 'all';
+    slaOverdueOnly?: boolean;
+    page?: number;
+    limit?: number;
+  }) =>
     callAdminApi<{
       submissions: AdvertiserSubmissionRecord[];
       reviews: AdvertiserReviewLog[];
+      total?: number;
+      page?: number;
+      limit?: number;
       slaHours?: number;
       stalePendingSubmissions?: number;
-    }>('get_advertiser_submissions'),
+    }>('get_advertiser_submissions', params ?? {}),
 
   resolveDepositDiscrepancy: (params: {
     logId: string;
@@ -530,10 +553,10 @@ export const adminApi = {
       params,
     ),
 
-  runAdvertiserSlaAutoApprove: () =>
+  runAdvertiserSlaAutoApprove: (params?: { slaHours?: number; limit?: number }) =>
     callAdminApi<{ processedCount: number; message?: string }>(
       'run_advertiser_sla_auto_approve',
-      {},
+      params ?? {},
     ),
 
   getPaymentWebhookLogs: () =>
@@ -593,8 +616,11 @@ export const adminApi = {
   // J. Fraud Radar & IP Risk Cache
   getFraudRadar: () => callAdminApi<FraudRadarResponse>('get_fraud_radar', {}),
 
-  suspendFraudCluster: (params: { userIds: string[]; reason: string }) =>
-    callAdminApi<SuspendFraudClusterResponse>('suspend_fraud_cluster', params),
+  suspendFraudCluster: (params: {
+    userIds: string[];
+    reason: string;
+    appealAllowed?: boolean;
+  }) => callAdminApi<SuspendFraudClusterResponse>('suspend_fraud_cluster', params),
 
   cascadeFreezeAdvertiser: (params: {
     advertiserId: string;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Download, X } from 'lucide-react';
+import { Check, Download, Search, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { adminApi } from '../lib/adminApi';
@@ -29,6 +29,9 @@ export function WithdrawalsPage() {
   const { pushToast } = useToast();
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('pending');
+  const [methodFilter, setMethodFilter] = useState<string>('all');
+  const [searchInput, setSearchInput] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
   const [page, setPage] = useState(1);
   const limit = 20;
   const [withdrawals, setWithdrawals] = useState<WithdrawalRecord[]>([]);
@@ -48,12 +51,30 @@ export function WithdrawalsPage() {
 
   const permitted = hasPermission(admin?.role, 'manage_withdrawals');
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const next = searchInput.trim();
+      setSearchQuery((prev) => {
+        if (prev === next) return prev;
+        setPage(1);
+        return next;
+      });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
   const fetchWithdrawals = useCallback(async () => {
     if (!permitted) return;
     setLoading(true);
     setError(null);
     try {
-      const res = await adminApi.getWithdrawals({ status: statusFilter, page, limit });
+      const res = await adminApi.getWithdrawals({
+        status: statusFilter,
+        page,
+        limit,
+        method: methodFilter === 'all' ? undefined : methodFilter,
+        search: searchQuery || undefined,
+      });
       setWithdrawals(res.withdrawals ?? []);
       setTotal(res.total ?? 0);
     } catch (err) {
@@ -61,7 +82,7 @@ export function WithdrawalsPage() {
     } finally {
       setLoading(false);
     }
-  }, [permitted, statusFilter, page]);
+  }, [permitted, statusFilter, methodFilter, searchQuery, page]);
 
   useEffect(() => {
     void fetchWithdrawals();
@@ -268,6 +289,51 @@ export function WithdrawalsPage() {
             <span>{exportingServer ? 'Exporting...' : 'Export Full Report (Server)'}</span>
           </button>
         </div>
+      </div>
+
+      <div className="fintech-card flex flex-wrap items-center gap-3 rounded-xl p-3.5">
+        <div className="relative min-w-[220px] flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+          <input
+            type="search"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder="Search user, TG ID, address, or txHash..."
+            aria-label="Search withdrawals"
+            className="h-9 w-full rounded-lg border border-slate-800 bg-[#060913] pl-8 pr-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+          />
+        </div>
+
+        <select
+          aria-label="Filter withdrawals by payout method"
+          value={methodFilter}
+          onChange={(e) => {
+            setMethodFilter(e.target.value);
+            setPage(1);
+          }}
+          className="h-9 rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-200 focus:border-blue-500 focus:outline-none"
+        >
+          <option value="all">All Methods</option>
+          <option value="usdt">USDT (TRC20)</option>
+          <option value="usdt_bep20">USDT (BEP20)</option>
+          <option value="trx">TRX (TRON)</option>
+        </select>
+
+        {(methodFilter !== 'all' || searchQuery) ? (
+          <button
+            type="button"
+            onClick={() => {
+              setMethodFilter('all');
+              setSearchInput('');
+              setSearchQuery('');
+              setPage(1);
+            }}
+            className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-700 px-3 text-xs text-slate-300 hover:bg-slate-800"
+          >
+            <X className="h-3.5 w-3.5" />
+            <span>Reset</span>
+          </button>
+        ) : null}
       </div>
 
       {error ? (

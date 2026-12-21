@@ -16,12 +16,14 @@ import { adminApi } from '../lib/adminApi';
 import { hasPermission } from '../lib/rbac';
 import {
   coinsToUsd,
+  DEFAULT_OFFERWALL_COMMISSION_CONFIG,
   formatCoins,
   formatDateTime,
   formatNumber,
   formatPercent,
   formatUsd,
   usdToCoins,
+  validateOfferwallCommissionConfig,
 } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
 import { StatusBadge } from '../components/ui/StatusBadge';
@@ -54,9 +56,7 @@ function isProviderVisible(provider: OfferProvider): boolean {
 }
 
 const DEFAULT_COMMISSION_CONFIG: OfferCommissionConfig = {
-  default_user_share_percent: 60,
-  min_user_reward_usd: 0.001,
-  max_user_reward_usd: 500,
+  ...DEFAULT_OFFERWALL_COMMISSION_CONFIG,
   provider_user_share_overrides: {},
 };
 
@@ -89,6 +89,7 @@ export function OffersPage() {
   const [syncingKey, setSyncingKey] = useState<string | null>(null);
   const [editingProvider, setEditingProvider] = useState<OfferProvider | null>(null);
   const [providerForm, setProviderForm] = useState({
+    displayName: '',
     status: 'active',
     isVisible: true,
     apiEnabled: true,
@@ -96,6 +97,7 @@ export function OffersPage() {
     syncEnabled: true,
     commissionOverridePercent: '',
     hostedWallUrlTemplate: '',
+    note: '',
   });
   const [savingProvider, setSavingProvider] = useState(false);
 
@@ -260,53 +262,12 @@ export function OffersPage() {
     e.preventDefault();
     if (!canManageSettings || savingCommission) return;
 
-    if (
-      !Number.isFinite(commission.default_user_share_percent) ||
-      commission.default_user_share_percent < 10 ||
-      commission.default_user_share_percent > 100
-    ) {
+    const validation = validateOfferwallCommissionConfig(commission);
+    if (!validation.valid) {
       pushToast({
         variant: 'error',
-        title: 'Invalid default user share',
-        description: 'Default User Share must be between 10% and 100% (10% minimum).',
-      });
-      return;
-    }
-
-    for (const [providerKey, overridePct] of Object.entries(
-      commission.provider_user_share_overrides,
-    )) {
-      if (!Number.isFinite(overridePct) || overridePct < 10 || overridePct > 100) {
-        pushToast({
-          variant: 'error',
-          title: `Invalid ${providerKey} share override`,
-          description: 'Partner commission share overrides must be between 10% and 100% (10% minimum).',
-        });
-        return;
-      }
-    }
-
-    if (
-      !Number.isFinite(commission.min_user_reward_usd) ||
-      commission.min_user_reward_usd < 0.001 ||
-      commission.min_user_reward_usd > 10
-    ) {
-      pushToast({
-        variant: 'error',
-        title: 'Invalid minimum user reward',
-        description: 'Min User Reward must be between $0.001 and $10.00.',
-      });
-      return;
-    }
-
-    if (
-      !Number.isFinite(commission.max_user_reward_usd) ||
-      commission.max_user_reward_usd < commission.min_user_reward_usd
-    ) {
-      pushToast({
-        variant: 'error',
-        title: 'Invalid maximum user reward',
-        description: 'Max User Reward must be greater than or equal to Min User Reward.',
+        title: validation.title ?? 'Invalid commission configuration',
+        description: validation.error,
       });
       return;
     }
@@ -482,6 +443,7 @@ export function OffersPage() {
     try {
       await adminApi.updateOfferProvider({
         providerKey: editingProvider.provider_key,
+        displayName: providerForm.displayName.trim() || undefined,
         status: providerForm.status,
         isVisible: providerForm.isVisible,
         apiEnabled: providerForm.apiEnabled,
@@ -489,6 +451,7 @@ export function OffersPage() {
         syncEnabled: providerForm.syncEnabled,
         commissionOverridePercent: overrideNum,
         hostedWallUrlTemplate: providerForm.hostedWallUrlTemplate.trim() || null,
+        note: providerForm.note.trim() || undefined,
       });
       pushToast({
         variant: 'success',
@@ -720,13 +683,18 @@ export function OffersPage() {
                   max="100"
                   step="0.5"
                   disabled={!canManageSettings}
-                  value={commission.default_user_share_percent}
-                  onChange={(e) =>
+                  value={
+                    Number.isFinite(commission.default_user_share_percent)
+                      ? commission.default_user_share_percent
+                      : ''
+                  }
+                  onChange={(e) => {
+                    const raw = e.target.value;
                     setCommission((c) => ({
                       ...c,
-                      default_user_share_percent: Number.parseFloat(e.target.value) || 0,
-                    }))
-                  }
+                      default_user_share_percent: raw === '' ? Number.NaN : Number(raw),
+                    }));
+                  }}
                   className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100 disabled:opacity-60"
                 />
                 <p className="mt-1 text-[11px] text-slate-400">
@@ -747,17 +715,29 @@ export function OffersPage() {
                   max="10"
                   step="0.001"
                   disabled={!canManageSettings}
-                  value={commission.min_user_reward_usd}
-                  onChange={(e) =>
+                  value={
+                    Number.isFinite(commission.min_user_reward_usd)
+                      ? commission.min_user_reward_usd
+                      : ''
+                  }
+                  onChange={(e) => {
+                    const raw = e.target.value;
                     setCommission((c) => ({
                       ...c,
-                      min_user_reward_usd: Number.parseFloat(e.target.value) || 0,
-                    }))
-                  }
+                      min_user_reward_usd: raw === '' ? Number.NaN : Number(raw),
+                    }));
+                  }}
                   className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100 disabled:opacity-60"
                 />
                 <p className="mt-1 text-[11px] text-slate-400">
-                  Eq: {formatCoins(usdToCoins(commission.min_user_reward_usd))}
+                  Allowed: $0.001 – $10.00 · Eq:{' '}
+                  {formatCoins(
+                    usdToCoins(
+                      Number.isFinite(commission.min_user_reward_usd)
+                        ? commission.min_user_reward_usd
+                        : 0,
+                    ),
+                  )}
                 </p>
               </div>
               <div>
@@ -770,20 +750,33 @@ export function OffersPage() {
                 <input
                   id="comm-max"
                   type="number"
-                  min="0.001"
-                  step="0.001"
+                  min="10"
+                  max="5000"
+                  step="1"
                   disabled={!canManageSettings}
-                  value={commission.max_user_reward_usd}
-                  onChange={(e) =>
+                  value={
+                    Number.isFinite(commission.max_user_reward_usd)
+                      ? commission.max_user_reward_usd
+                      : ''
+                  }
+                  onChange={(e) => {
+                    const raw = e.target.value;
                     setCommission((c) => ({
                       ...c,
-                      max_user_reward_usd: Number.parseFloat(e.target.value) || 0,
-                    }))
-                  }
+                      max_user_reward_usd: raw === '' ? Number.NaN : Number(raw),
+                    }));
+                  }}
                   className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100 disabled:opacity-60"
                 />
                 <p className="mt-1 text-[11px] text-slate-400">
-                  Eq: {formatCoins(usdToCoins(commission.max_user_reward_usd))}
+                  Allowed: $10.00 – $5,000.00 · Eq:{' '}
+                  {formatCoins(
+                    usdToCoins(
+                      Number.isFinite(commission.max_user_reward_usd)
+                        ? commission.max_user_reward_usd
+                        : 0,
+                    ),
+                  )}
                 </p>
               </div>
             </div>
@@ -824,7 +817,8 @@ export function OffersPage() {
                             if (raw === '') {
                               delete next[p.provider_key];
                             } else {
-                              next[p.provider_key] = Number.parseFloat(raw) || 0;
+                              const parsed = Number(raw);
+                              next[p.provider_key] = Number.isFinite(parsed) ? parsed : Number.NaN;
                             }
                             return { ...c, provider_user_share_overrides: next };
                           });
@@ -1133,7 +1127,15 @@ export function OffersPage() {
                                     type="button"
                                     onClick={() => {
                                       setEditingProvider(p);
+                                      const existingNote =
+                                        p.metadata &&
+                                        typeof p.metadata === 'object' &&
+                                        typeof (p.metadata as Record<string, unknown>).note ===
+                                          'string'
+                                          ? String((p.metadata as Record<string, unknown>).note)
+                                          : '';
                                       setProviderForm({
+                                        displayName: p.display_name ?? '',
                                         status: normalizedStatus,
                                         isVisible: visible,
                                         apiEnabled: p.api_enabled,
@@ -1145,6 +1147,7 @@ export function OffersPage() {
                                             ? String(p.commission_override_percent)
                                             : '',
                                         hostedWallUrlTemplate: p.hosted_wall_url_template ?? '',
+                                        note: existingNote,
                                       });
                                     }}
                                     className="inline-flex items-center gap-1 rounded border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
@@ -1613,6 +1616,25 @@ export function OffersPage() {
         busy={savingProvider}
       >
         <form onSubmit={(e) => void handleSaveProviderModal(e)} className="space-y-4">
+          <div>
+            <label
+              htmlFor="prov-display-name"
+              className="mb-1 block text-xs font-medium text-slate-300"
+            >
+              Display Name
+            </label>
+            <input
+              id="prov-display-name"
+              type="text"
+              value={providerForm.displayName}
+              onChange={(e) =>
+                setProviderForm((f) => ({ ...f, displayName: e.target.value }))
+              }
+              placeholder="e.g. CPAGrip Offerwall"
+              className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+            />
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label htmlFor="prov-status" className="mb-1 block text-xs font-medium text-slate-300">
@@ -1667,6 +1689,23 @@ export function OffersPage() {
               placeholder="https://wall.provider.com/?uid={user_id}"
               className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-xs text-slate-100"
             />
+          </div>
+
+          <div>
+            <label htmlFor="prov-note" className="mb-1 block text-xs font-medium text-slate-300">
+              Internal Admin Note
+            </label>
+            <textarea
+              id="prov-note"
+              rows={2}
+              value={providerForm.note}
+              onChange={(e) => setProviderForm((f) => ({ ...f, note: e.target.value }))}
+              placeholder="Internal ops note (not shown to users or advertisers)..."
+              className="w-full rounded-lg border border-slate-800 bg-[#060913] p-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+            />
+            <p className="mt-1 text-[11px] text-slate-500">
+              Internal only — never displayed as user-facing copy.
+            </p>
           </div>
 
           <div className="space-y-2 rounded-lg border border-slate-800 bg-[#060913] p-3.5 text-xs">

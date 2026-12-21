@@ -8,11 +8,13 @@ import {
   ROLE_PERMISSION_MATRIX,
 } from './rbac';
 import {
+  ALLOWED_SETTING_KEYS,
   buildCpaPostbackTemplateUrl,
   buildCsvContent,
   calculateCampaignUnitEconomicsPreview,
   coinsToUsd,
   computePlatformSolvency,
+  DEFAULT_OFFERWALL_COMMISSION_CONFIG,
   escapeCsvCell,
   formatAmountByUnit,
   formatCoins,
@@ -30,6 +32,7 @@ import {
   isImageUrl,
   isRejectedTelegramEmail,
   MAX_BATCH_REJECT_IDS,
+  normalizeAllowedDevices,
   normalizeCpaNetwork,
   normalizeGatewayHealth,
   normalizeTaskCategory,
@@ -38,12 +41,15 @@ import {
   parseJobLengthMinutes,
   StructuredApiError,
   TASK_CATEGORIES,
+  toggleAllowedDeviceSelection,
   unwrapAdminApiResponse,
   usdToCoins,
   validateAdvertiserBalanceAdjustment,
   validateAdvertiserBillingConfig,
   validateBalanceAdjustment,
   validateBatchRejectSelection,
+  validateOfferwallCommissionConfig,
+  validatePayoutConfig,
   validateRejectReason,
   validateTelegramChatId,
 } from './formatters';
@@ -842,4 +848,151 @@ test('ALL_COUNTRIES includes core ISO-3166 regions with flags, alphabetical sort
   assert.equal(formatCountryLabel('us'), '🇺🇸 United States (US)');
   assert.equal(getCountryFlag('GB'), '🇬🇧');
 });
+
+test('normalizeAllowedDevices and toggleAllowedDeviceSelection preserve multi-device selections', () => {
+  assert.deepEqual(normalizeAllowedDevices(null), ['all']);
+  assert.deepEqual(normalizeAllowedDevices([]), ['all']);
+  assert.deepEqual(normalizeAllowedDevices(['android', 'ios']), ['android', 'ios']);
+  assert.deepEqual(normalizeAllowedDevices(['ANDROID', 'desktop', 'android', 'tablet']), [
+    'android',
+    'desktop',
+  ]);
+  assert.deepEqual(normalizeAllowedDevices(['android', 'all']), ['all']);
+
+  assert.deepEqual(toggleAllowedDeviceSelection(['all'], 'android'), ['android']);
+  assert.deepEqual(toggleAllowedDeviceSelection(['android'], 'ios'), ['android', 'ios']);
+  assert.deepEqual(toggleAllowedDeviceSelection(['android', 'ios'], 'desktop'), [
+    'android',
+    'ios',
+    'desktop',
+  ]);
+  assert.deepEqual(toggleAllowedDeviceSelection(['android', 'ios'], 'all'), ['all']);
+  assert.deepEqual(toggleAllowedDeviceSelection(['android'], 'android'), ['all']);
+  assert.deepEqual(toggleAllowedDeviceSelection(['android', 'desktop'], 'android'), ['desktop']);
+});
+
+test('ALLOWED_SETTING_KEYS matches exact backend whitelist of 7 keys', () => {
+  assert.deepEqual([...ALLOWED_SETTING_KEYS], [
+    'advertiser_config',
+    'referral_config',
+    'payout_config',
+    'daily_checkin_config',
+    'anti_fraud_config',
+    'maintenance_mode',
+    'offerwall_commission_config',
+  ]);
+  assert.equal(ALLOWED_SETTING_KEYS.length, 7);
+});
+
+test('validatePayoutConfig enforces min_withdrawal in [0.05, 1000] and rejects empty or NaN', () => {
+  assert.equal(validatePayoutConfig({ min_withdrawal: '' }).valid, false);
+  assert.equal(validatePayoutConfig({ min_withdrawal: Number.NaN }).valid, false);
+  assert.equal(validatePayoutConfig({ min_withdrawal: 0 }).valid, false);
+  assert.equal(validatePayoutConfig({ min_withdrawal: 0.04 }).valid, false);
+  assert.equal(validatePayoutConfig({ min_withdrawal: 1000.01 }).valid, false);
+  assert.equal(validatePayoutConfig({}).valid, false);
+
+  assert.deepEqual(validatePayoutConfig({ min_withdrawal: 0.05 }), { valid: true });
+  assert.deepEqual(validatePayoutConfig({ min_withdrawal: 5 }), { valid: true });
+  assert.deepEqual(validatePayoutConfig({ min_withdrawal: 1000 }), { valid: true });
+});
+
+test('validateOfferwallCommissionConfig and default share match backend contract', () => {
+  assert.equal(DEFAULT_OFFERWALL_COMMISSION_CONFIG.default_user_share_percent, 60);
+
+  assert.equal(
+    validateOfferwallCommissionConfig({
+      default_user_share_percent: '',
+      min_user_reward_usd: 0.001,
+      max_user_reward_usd: 500,
+    }).valid,
+    false,
+  );
+  assert.equal(
+    validateOfferwallCommissionConfig({
+      default_user_share_percent: 9,
+      min_user_reward_usd: 0.001,
+      max_user_reward_usd: 500,
+    }).valid,
+    false,
+  );
+  assert.equal(
+    validateOfferwallCommissionConfig({
+      default_user_share_percent: 101,
+      min_user_reward_usd: 0.001,
+      max_user_reward_usd: 500,
+    }).valid,
+    false,
+  );
+  assert.equal(
+    validateOfferwallCommissionConfig({
+      default_user_share_percent: 60,
+      min_user_reward_usd: 0.0005,
+      max_user_reward_usd: 500,
+    }).valid,
+    false,
+  );
+  assert.equal(
+    validateOfferwallCommissionConfig({
+      default_user_share_percent: 60,
+      min_user_reward_usd: 10.01,
+      max_user_reward_usd: 500,
+    }).valid,
+    false,
+  );
+  assert.equal(
+    validateOfferwallCommissionConfig({
+      default_user_share_percent: 60,
+      min_user_reward_usd: 0.001,
+      max_user_reward_usd: 9.99,
+    }).valid,
+    false,
+  );
+  assert.equal(
+    validateOfferwallCommissionConfig({
+      default_user_share_percent: 60,
+      min_user_reward_usd: 0.001,
+      max_user_reward_usd: 5000.01,
+    }).valid,
+    false,
+  );
+  assert.equal(
+    validateOfferwallCommissionConfig({
+      default_user_share_percent: 60,
+      min_user_reward_usd: 0.001,
+      max_user_reward_usd: 500,
+      provider_user_share_overrides: { cpx: 5 },
+    }).valid,
+    false,
+  );
+  assert.equal(
+    validateOfferwallCommissionConfig({
+      default_user_share_percent: 60,
+      min_user_reward_usd: 0.001,
+      max_user_reward_usd: 500,
+      provider_user_share_overrides: { cpx: Number.NaN },
+    }).valid,
+    false,
+  );
+
+  assert.deepEqual(
+    validateOfferwallCommissionConfig({
+      default_user_share_percent: 60,
+      min_user_reward_usd: 0.001,
+      max_user_reward_usd: 500,
+      provider_user_share_overrides: { cpx: 70, bitlabs: 50 },
+    }),
+    { valid: true },
+  );
+  assert.deepEqual(
+    validateOfferwallCommissionConfig({
+      default_user_share_percent: 100,
+      min_user_reward_usd: 10,
+      max_user_reward_usd: 10,
+      provider_user_share_overrides: {},
+    }),
+    { valid: true },
+  );
+});
+
 
