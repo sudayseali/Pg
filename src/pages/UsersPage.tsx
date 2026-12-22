@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
   CheckCircle2,
+  Clock,
   DollarSign,
   Eye,
   KeyRound,
@@ -10,7 +11,11 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  ShieldCheck,
+  ShieldOff,
   Smartphone,
+  Snowflake,
+  Unlock,
   UserCheck,
   Users,
   XCircle,
@@ -28,18 +33,25 @@ import {
   formatUsd,
   generateIdempotencyKey,
   getTaskRewardCoins,
+  isFutureTimestamp,
   truncateMiddle,
   usdToCoins,
   validateBalanceAdjustment,
 } from '../lib/formatters';
 import { getCountryFlag, getCountryName } from '../lib/countries';
 import { AccessDenied } from '../components/ui/AccessDenied';
+import { RiskScoreBadge } from '../components/ui/RiskScoreBadge';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { Pagination } from '../components/ui/Pagination';
 import { Modal } from '../components/ui/Modal';
 import { TableSkeleton } from '../components/ui/Skeletons';
 import { EntityTimelinePanel } from '../components/traceability/EntityTimelinePanel';
 import { AdminNotesPanel } from '../components/traceability/AdminNotesPanel';
+import {
+  FraudUserActionModals,
+  type FreezeWithdrawalsModalTarget,
+  type WhitelistModalTarget,
+} from '../components/security/FraudUserActionModals';
 import type {
   AppUser,
   UserDetailsResponse,
@@ -120,6 +132,12 @@ export function UsersPage() {
   const [revokeTarget, setRevokeTarget] = useState<AppUser | null>(null);
   const [revokeReason, setRevokeReason] = useState('');
   const [revokingSessions, setRevokingSessions] = useState(false);
+
+  // Fraud & Risk Profile action modals
+  const [whitelistTarget, setWhitelistTarget] = useState<WhitelistModalTarget | null>(null);
+  const [freezeTarget, setFreezeTarget] = useState<FreezeWithdrawalsModalTarget | null>(null);
+  const [fraudActionBusy, setFraudActionBusy] = useState(false);
+  const [clearingCooldown, setClearingCooldown] = useState(false);
 
   const loadUsers = useCallback(async () => {
     if (!canManageUsers && !canManageBalances) return;
@@ -362,6 +380,96 @@ export function UsersPage() {
       });
     } finally {
       setRevokingSessions(false);
+    }
+  }
+
+  async function refreshDetailAndUsers(userId: string) {
+    const [detailsRes] = await Promise.all([
+      adminApi.getUserDetails({ userId }),
+      loadUsers(),
+    ]);
+    setDetailData(detailsRes);
+  }
+
+  async function handleConfirmWhitelist(target: WhitelistModalTarget, note: string) {
+    if (!canManageUsers || fraudActionBusy) return;
+    setFraudActionBusy(true);
+    try {
+      const res = await adminApi.whitelistUserFraud({
+        userId: target.userId,
+        whitelisted: target.whitelisted,
+        note: note || undefined,
+      });
+      pushToast({
+        variant: 'success',
+        title: target.whitelisted ? 'User whitelisted & cleared' : 'Fraud whitelist removed',
+        description:
+          res.message ||
+          (target.whitelisted
+            ? `${target.label} marked safe; cooldowns & payout freezes cleared.`
+            : `${target.label} returned to automated risk monitoring.`),
+      });
+      setWhitelistTarget(null);
+      await refreshDetailAndUsers(target.userId);
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Whitelist update failed',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setFraudActionBusy(false);
+    }
+  }
+
+  async function handleConfirmFreeze(target: FreezeWithdrawalsModalTarget, reason: string) {
+    if (!canManageUsers || fraudActionBusy) return;
+    setFraudActionBusy(true);
+    try {
+      const res = await adminApi.setUserWithdrawalsFrozen({
+        userId: target.userId,
+        frozen: target.frozen,
+        reason,
+      });
+      pushToast({
+        variant: 'success',
+        title: target.frozen ? 'User withdrawals frozen' : 'User withdrawals unfrozen',
+        description:
+          res.message ||
+          `${target.label} withdrawals ${target.frozen ? 'frozen' : 'restored'}.`,
+      });
+      setFreezeTarget(null);
+      await refreshDetailAndUsers(target.userId);
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Withdrawal freeze update failed',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setFraudActionBusy(false);
+    }
+  }
+
+  async function handleClearUserCooldown(userId: string) {
+    if (!canManageUsers || clearingCooldown) return;
+    setClearingCooldown(true);
+    try {
+      const res = await adminApi.clearUserCooldown({ userId });
+      pushToast({
+        variant: 'success',
+        title: 'Cooldown cleared',
+        description: res.message || 'Active offer/task cooldown lifted.',
+      });
+      await refreshDetailAndUsers(userId);
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Failed to clear cooldown',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setClearingCooldown(false);
     }
   }
 
@@ -821,6 +929,242 @@ export function UsersPage() {
                     </div>
                   ) : null}
                 </div>
+
+                {/* Security & Risk Profile */}
+                {(() => {
+                  const rp = detailData.riskProfile ?? null;
+                  const isWhitelisted = Boolean(
+                    rp?.fraud_whitelisted ?? profileUser.fraud_whitelisted,
+                  );
+                  const isWithdrawalsFrozen = Boolean(
+                    rp?.withdrawals_frozen ?? profileUser.withdrawals_frozen,
+                  );
+                  const frozenReason =
+                    rp?.withdrawals_frozen_reason ?? profileUser.withdrawals_frozen_reason;
+                  const cooldownUntil =
+                    rp?.offer_cooldown_until ?? profileUser.offer_cooldown_until;
+                  const hasActiveCooldown = isFutureTimestamp(cooldownUntil);
+                  const riskReasons = rp?.risk_reasons ?? [];
+                  const fraudEvents = detailData.recentFraudEvents ?? [];
+                  const targetLabel = profileUser.username
+                    ? `@${profileUser.username}`
+                    : profileUser.first_name || profileUser.id;
+
+                  return (
+                    <div className="space-y-3 rounded-lg border border-slate-800 bg-[#060913] p-4 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <ShieldAlert className="h-4 w-4 text-amber-400" />
+                          <span className="font-semibold text-slate-100">
+                            Security &amp; Risk Profile
+                          </span>
+                          <RiskScoreBadge
+                            score={rp?.risk_score ?? 0}
+                            level={rp?.risk_level}
+                            whitelisted={isWhitelisted}
+                            reasons={riskReasons}
+                          />
+                          {isWhitelisted ? (
+                            <span className="rounded border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                              Whitelisted
+                            </span>
+                          ) : null}
+                          {isWithdrawalsFrozen ? (
+                            <span className="rounded border border-red-500/35 bg-red-500/10 px-2 py-0.5 text-[11px] font-medium text-red-300">
+                              Withdrawals Frozen
+                            </span>
+                          ) : null}
+                          {hasActiveCooldown ? (
+                            <span className="inline-flex items-center gap-1 rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-300">
+                              <Clock className="h-3 w-3" />
+                              Cooldown until {formatDateTime(cooldownUntil)}
+                            </span>
+                          ) : null}
+                        </div>
+
+                        {canManageUsers ? (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setWhitelistTarget({
+                                  userId: profileUser.id,
+                                  label: targetLabel,
+                                  whitelisted: !isWhitelisted,
+                                })
+                              }
+                              className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-[11px] font-medium ${
+                                isWhitelisted
+                                  ? 'border-amber-500/35 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+                                  : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                              }`}
+                            >
+                              {isWhitelisted ? (
+                                <>
+                                  <ShieldOff className="h-3 w-3" />
+                                  <span>Remove Whitelist</span>
+                                </>
+                              ) : (
+                                <>
+                                  <ShieldCheck className="h-3 w-3" />
+                                  <span>Mark Safe</span>
+                                </>
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFreezeTarget({
+                                  userId: profileUser.id,
+                                  label: targetLabel,
+                                  frozen: !isWithdrawalsFrozen,
+                                  currentReason: frozenReason,
+                                })
+                              }
+                              className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-[11px] font-medium ${
+                                isWithdrawalsFrozen
+                                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                                  : 'border-red-500/35 bg-red-500/10 text-red-300 hover:bg-red-500/20'
+                              }`}
+                            >
+                              {isWithdrawalsFrozen ? (
+                                <>
+                                  <Unlock className="h-3 w-3" />
+                                  <span>Unfreeze Withdrawals</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Snowflake className="h-3 w-3" />
+                                  <span>Freeze Withdrawals</span>
+                                </>
+                              )}
+                            </button>
+
+                            {hasActiveCooldown ? (
+                              <button
+                                type="button"
+                                disabled={clearingCooldown}
+                                onClick={() => void handleClearUserCooldown(profileUser.id)}
+                                className="inline-flex items-center gap-1 rounded border border-sky-500/35 bg-sky-500/10 px-2.5 py-1 text-[11px] font-medium text-sky-300 hover:bg-sky-500/20 disabled:opacity-50"
+                              >
+                                <Clock className="h-3 w-3" />
+                                <span>{clearingCooldown ? 'Clearing...' : 'Clear Cooldown'}</span>
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+
+                      {isWithdrawalsFrozen && frozenReason ? (
+                        <div className="rounded border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] text-red-200">
+                          <span className="font-semibold text-red-100">Freeze Reason: </span>
+                          <span>{frozenReason}</span>
+                        </div>
+                      ) : null}
+
+                      {rp ? (
+                        <div className="grid grid-cols-3 gap-2 rounded-lg border border-slate-800/80 bg-[#0B1120] p-2.5 font-mono text-[11px]">
+                          <div>
+                            <span className="text-slate-400">VPN Strikes (7d): </span>
+                            <span className="font-semibold text-sky-300">
+                              {formatNumber(rp.vpn_strikes_7d ?? 0)}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400">Country Hops (7d): </span>
+                            <span className="font-semibold text-amber-300">
+                              {formatNumber(rp.country_hops_7d ?? 0)}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400">Offer Reversals (30d): </span>
+                            <span className="font-semibold text-red-300">
+                              {formatNumber(rp.reversals_30d ?? 0)}
+                            </span>
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {riskReasons.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {riskReasons.map((reason, idx) => (
+                            <span
+                              key={`profile-risk-${idx}`}
+                              className="rounded border border-slate-700 bg-[#0B1120] px-2 py-0.5 text-[11px] text-slate-300"
+                            >
+                              {reason}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-slate-500">
+                          {rp
+                            ? 'No active risk signals recorded on this profile.'
+                            : 'Risk score telemetry has not been generated for this account yet.'}
+                        </p>
+                      )}
+
+                      <div className="border-t border-slate-800/80 pt-3">
+                        <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                          Recent Fraud Events ({fraudEvents.length})
+                        </p>
+                        {fraudEvents.length === 0 ? (
+                          <p className="text-[11px] text-slate-500">
+                            No recent fraud, VPN, or country-hopping events recorded.
+                          </p>
+                        ) : (
+                          <div className="max-h-52 divide-y divide-slate-800/70 overflow-y-auto rounded-lg border border-slate-800 bg-[#0B1120]">
+                            {fraudEvents.map((ev) => (
+                              <div
+                                key={ev.id}
+                                className="flex flex-wrap items-start justify-between gap-2 px-3 py-2 text-[11px]"
+                              >
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-mono font-semibold text-slate-200">
+                                      {ev.event_type}
+                                    </span>
+                                    {ev.context ? (
+                                      <span className="rounded border border-slate-700 bg-[#060913] px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                                        {ev.context}
+                                      </span>
+                                    ) : null}
+                                    {ev.prev_country_code || ev.country_code ? (
+                                      <span className="font-mono text-[10px] text-sky-300">
+                                        {ev.prev_country_code
+                                          ? `${getCountryFlag(ev.prev_country_code)} ${ev.prev_country_code} -> `
+                                          : ''}
+                                        {ev.country_code
+                                          ? `${getCountryFlag(ev.country_code)} ${ev.country_code}`
+                                          : ''}
+                                      </span>
+                                    ) : null}
+                                    {typeof ev.risk_score === 'number' ? (
+                                      <span className="font-mono text-[10px] text-amber-300">
+                                        Score {ev.risk_score}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  {ev.details ? (
+                                    <p className="truncate font-mono text-[10px] text-slate-400">
+                                      {typeof ev.details === 'string'
+                                        ? ev.details
+                                        : JSON.stringify(ev.details)}
+                                    </p>
+                                  ) : null}
+                                </div>
+                                <span className="font-mono text-[10px] tabular-nums text-slate-500 whitespace-nowrap">
+                                  {formatDateTime(ev.created_at)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   {canManageUsers ? (
@@ -1596,6 +1940,16 @@ export function UsersPage() {
           </div>
         </form>
       </Modal>
+
+      <FraudUserActionModals
+        whitelistTarget={whitelistTarget}
+        freezeTarget={freezeTarget}
+        busy={fraudActionBusy}
+        onCloseWhitelist={() => setWhitelistTarget(null)}
+        onCloseFreeze={() => setFreezeTarget(null)}
+        onConfirmWhitelist={handleConfirmWhitelist}
+        onConfirmFreeze={handleConfirmFreeze}
+      />
     </div>
   );
 }

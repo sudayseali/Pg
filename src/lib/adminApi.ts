@@ -18,6 +18,7 @@ import type {
   AdvertiserSubmissionRecord,
   AntiFraudConfig,
   AntiFraudResponse,
+  AntiFraudSecretsStatus,
   ApiEnvelope,
   AppSettingItem,
   AppUser,
@@ -31,6 +32,7 @@ import type {
   ExportAdminReportResponse,
   FraudRadarResponse,
   GetAdminDataResponse,
+  GetFraudRiskQueueResponse,
   MicroTask,
   OfferAnalytics,
   OfferCommissionConfig,
@@ -58,6 +60,7 @@ import type {
   SuspendFraudClusterResponse,
   SystemHealthResponse,
   TaskVerificationType,
+  TestTelegramAdminAlertResponse,
   UpdateAdvertiserDepositSettingsResponse,
   UserDetailsResponse,
   VerifyUserChannelStatusResponse,
@@ -413,11 +416,32 @@ export const adminApi = {
 
   getOfferAnalytics: () => callAdminApi<{ analytics: OfferAnalytics }>('get_offer_analytics'),
 
-  // F. Anti-Fraud & VPN Controls
+  // F. Anti-Fraud, Automation & Risk Controls
   getAntiFraudConfig: () => callAdminApi<AntiFraudResponse>('get_anti_fraud_config'),
 
-  updateAntiFraudConfig: (params: AntiFraudConfig) =>
-    callAdminApi<{ config: AntiFraudConfig }>('update_anti_fraud_config', { ...params }),
+  updateAntiFraudConfig: (params: Partial<AntiFraudConfig>) =>
+    callAdminApi<{ config: AntiFraudConfig; secretsStatus?: AntiFraudSecretsStatus }>(
+      'update_anti_fraud_config',
+      { ...params },
+    ),
+
+  testTelegramAdminAlert: () =>
+    callAdminApi<TestTelegramAdminAlertResponse>('test_telegram_admin_alert', {}),
+
+  getFraudRiskQueue: (params?: {
+    limit?: number;
+    minScore?: number;
+    includeWhitelisted?: boolean;
+  }) => callAdminApi<GetFraudRiskQueueResponse>('get_fraud_risk_queue', params ?? {}),
+
+  whitelistUserFraud: (params: { userId: string; whitelisted: boolean; note?: string }) =>
+    callAdminApi<{ user?: AppUser; message?: string }>('whitelist_user_fraud', params),
+
+  setUserWithdrawalsFrozen: (params: { userId: string; frozen: boolean; reason?: string }) =>
+    callAdminApi<{ user?: AppUser; message?: string }>('set_user_withdrawals_frozen', params),
+
+  clearUserCooldown: (params: { userId: string }) =>
+    callAdminApi<{ user?: AppUser; message?: string }>('clear_user_cooldown', params),
 
   // G. System Settings, Audit Logs & Admin Team
   getSettings: () => callAdminApi<{ settings: AppSettingItem[] }>('get_settings'),

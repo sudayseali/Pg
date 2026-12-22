@@ -3,11 +3,11 @@ import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   Ban,
-  CheckCircle2,
   DatabaseZap,
   Download,
   ExternalLink,
   FileWarning,
+  Gauge,
   Globe,
   Link2Off,
   PauseCircle,
@@ -26,6 +26,7 @@ import { adminApi } from '../lib/adminApi';
 import { hasPermission } from '../lib/rbac';
 import {
   buildCsvContent,
+  DEFAULT_ANTI_FRAUD_CONFIG,
   formatCoins,
   formatDateTime,
   formatNumber,
@@ -36,6 +37,7 @@ import {
   getFraudFlagCount,
   getTaskRewardCoins,
   isSafeHttpUrl,
+  normalizeAntiFraudConfig,
   triggerCsvDownload,
   truncateMiddle,
 } from '../lib/formatters';
@@ -43,6 +45,8 @@ import { AccessDenied } from '../components/ui/AccessDenied';
 import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { TableSkeleton } from '../components/ui/Skeletons';
+import { AntiFraudAutomationControlCenter } from '../components/security/AntiFraudAutomationControlCenter';
+import { FraudRiskQueuePanel } from '../components/security/FraudRiskQueuePanel';
 import type {
   AntiFraudConfig,
   AntiFraudSecretsStatus,
@@ -53,7 +57,7 @@ import type {
   VpnBlockEvent,
 } from '../types/admin';
 
-type SecurityTab = 'vpn_policy' | 'fraud_radar';
+type SecurityTab = 'vpn_policy' | 'risk_queue' | 'fraud_radar';
 type RadarInvestigationTab = 'clusters' | 'advertisers' | 'workers' | 'urls_ip';
 
 interface ClusterSuspendTarget {
@@ -68,19 +72,6 @@ interface CascadeFreezeTarget {
   label: string;
   contextSummary: string;
 }
-
-const DEFAULT_CONFIG: AntiFraudConfig = {
-  vpn_detection_enabled: false,
-  max_daily_withdrawals: 3,
-  block_vpn_on_offers: true,
-  block_vpn_on_tasks: true,
-  block_vpn_on_checkin: false,
-  block_vpn_on_withdraw: true,
-  block_vpn_on_auth: false,
-  block_hosting_ips: true,
-  vpn_risk_threshold: 65,
-  strict_fail_closed: false,
-};
 
 const EMPTY_RADAR: FraudRadarResponse = {
   sharedWallets: [],
@@ -120,20 +111,23 @@ export function SecurityPage() {
   const canAccessPage = canManageSettings || canManageUsers;
 
   const [activeTab, setActiveTab] = useState<SecurityTab>(
-    canManageSettings ? 'vpn_policy' : 'fraud_radar',
+    canManageSettings ? 'vpn_policy' : 'risk_queue',
   );
   const [radarTab, setRadarTab] = useState<RadarInvestigationTab>('clusters');
 
   // Policy & VPN State
-  const [config, setConfig] = useState<AntiFraudConfig>(DEFAULT_CONFIG);
+  const [config, setConfig] = useState<AntiFraudConfig>(DEFAULT_ANTI_FRAUD_CONFIG);
   const [secretsStatus, setSecretsStatus] = useState<AntiFraudSecretsStatus>({
     proxycheckConfigured: false,
     ipapiConfigured: false,
     anyConfigured: false,
+    telegramBotConfigured: false,
+    envAlertChatIdsConfigured: false,
+    resolvedAlertRecipientsCount: 0,
   });
   const [recentBlocks, setRecentBlocks] = useState<VpnBlockEvent[]>([]);
   const [loading, setLoading] = useState(canManageSettings);
-  const [saving, setSaving] = useState(false);
+  const [highRiskUsersCount, setHighRiskUsersCount] = useState(0);
 
   // Fraud Radar & IP Cache State
   const [radar, setRadar] = useState<FraudRadarResponse>(EMPTY_RADAR);
@@ -159,7 +153,7 @@ export function SecurityPage() {
 
   useEffect(() => {
     if (!canManageSettings && canManageUsers && activeTab === 'vpn_policy') {
-      setActiveTab('fraud_radar');
+      setActiveTab('risk_queue');
     }
   }, [canManageSettings, canManageUsers, activeTab]);
 
@@ -171,8 +165,10 @@ export function SecurityPage() {
     setLoading(true);
     try {
       const res = await adminApi.getAntiFraudConfig();
-      if (res.config) setConfig(res.config);
-      if (res.secretsStatus) setSecretsStatus(res.secretsStatus);
+      setConfig(normalizeAntiFraudConfig(res.config));
+      if (res.secretsStatus) {
+        setSecretsStatus((prev) => ({ ...prev, ...res.secretsStatus }));
+      }
       setRecentBlocks(res.recentVpnBlocks ?? []);
     } catch (err) {
       pushToast({
@@ -184,6 +180,16 @@ export function SecurityPage() {
       setLoading(false);
     }
   }, [canManageSettings, pushToast]);
+
+  const loadRiskQueueSummary = useCallback(async () => {
+    if (!canManageUsers && !canManageSettings) return;
+    try {
+      const res = await adminApi.getFraudRiskQueue({ limit: 1, minScore: 60 });
+      setHighRiskUsersCount(res.summary?.highRiskUsersCount ?? 0);
+    } catch {
+      // Non-blocking badge preload
+    }
+  }, [canManageUsers, canManageSettings]);
 
   const loadRadar = useCallback(async () => {
     if (!canManageUsers && !canManageSettings) return;
@@ -214,8 +220,9 @@ export function SecurityPage() {
 
   useEffect(() => {
     void loadConfig();
+    void loadRiskQueueSummary();
     void loadRadar();
-  }, [loadConfig, loadRadar]);
+  }, [loadConfig, loadRiskQueueSummary, loadRadar]);
 
   const clusterAlertCount =
     radar.sharedWallets.length + (radar.sharedIpUsers?.length ?? 0);
@@ -239,29 +246,6 @@ export function SecurityPage() {
 
   if (!canAccessPage) {
     return <AccessDenied role={admin?.role} required="Anti-Fraud & VPN Controls" />;
-  }
-
-  async function handleSave(e: React.FormEvent) {
-    e.preventDefault();
-    if (!canManageSettings || saving) return;
-    setSaving(true);
-    try {
-      await adminApi.updateAntiFraudConfig(config);
-      pushToast({
-        variant: 'success',
-        title: 'Anti-fraud rules saved',
-        description: 'Live VPN and withdrawal guardrails updated.',
-      });
-      await loadConfig();
-    } catch (err) {
-      pushToast({
-        variant: 'error',
-        title: 'Save failed',
-        description: err instanceof Error ? err.message : undefined,
-      });
-    } finally {
-      setSaving(false);
-    }
   }
 
   function openSuspendModal(target: ClusterSuspendTarget, defaultReason: string) {
@@ -577,63 +561,20 @@ export function SecurityPage() {
     }
   }
 
-  const switches: { key: keyof AntiFraudConfig; label: string; desc: string }[] = [
-    {
-      key: 'vpn_detection_enabled',
-      label: 'Master VPN Detection',
-      desc: 'Enable IP intelligence checks across gated actions.',
-    },
-    {
-      key: 'block_vpn_on_offers',
-      label: 'Block VPN on Offerwall Clicks',
-      desc: 'Reject offer redirects from proxy or VPN exit nodes.',
-    },
-    {
-      key: 'block_vpn_on_tasks',
-      label: 'Block VPN on Micro-Tasks',
-      desc: 'Prevent task submissions from masked connections.',
-    },
-    {
-      key: 'block_vpn_on_checkin',
-      label: 'Block VPN on Daily Check-In',
-      desc: 'Disallow daily streak claims behind VPNs.',
-    },
-    {
-      key: 'block_vpn_on_withdraw',
-      label: 'Block VPN on Withdrawals',
-      desc: 'Require residential IP before requesting payouts.',
-    },
-    {
-      key: 'block_vpn_on_auth',
-      label: 'Block VPN on Authentication',
-      desc: 'Block user session initialization over VPNs.',
-    },
-    {
-      key: 'block_hosting_ips',
-      label: 'Block Datacenter / Hosting ASNs',
-      desc: 'Reject traffic from cloud servers (AWS, GCP, DigitalOcean).',
-    },
-    {
-      key: 'strict_fail_closed',
-      label: 'Strict Fail-Closed Mode',
-      desc: 'Deny requests if upstream IP intelligence provider times out.',
-    },
-  ];
-
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-100">
-            Anti-Fraud & Security Center
+            Anti-Fraud &amp; Security Center
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            Configure VPN detection rules, inspect multi-account fraud clusters, and manage IP risk
-            cache entries.
+            Configure VPN detection &amp; automation kill-switches, triage dynamic user risk scores,
+            and inspect fraud radar clusters.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-[#0B1120] p-1">
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-[#0B1120] p-1">
           {canManageSettings ? (
             <button
               type="button"
@@ -645,7 +586,32 @@ export function SecurityPage() {
               }`}
             >
               <ShieldCheck className="h-3.5 w-3.5" />
-              <span>VPN & Policy Rules</span>
+              <span>Automation &amp; Policy Rules</span>
+            </button>
+          ) : null}
+          {canManageUsers || canManageSettings ? (
+            <button
+              type="button"
+              onClick={() => setActiveTab('risk_queue')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                activeTab === 'risk_queue'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              <Gauge className="h-3.5 w-3.5" />
+              <span>Fraud Risk Queue</span>
+              {highRiskUsersCount > 0 ? (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums ${
+                    activeTab === 'risk_queue'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-rose-500/90 text-white'
+                  }`}
+                >
+                  {highRiskUsersCount}
+                </span>
+              ) : null}
             </button>
           ) : null}
           {canManageUsers || canManageSettings ? (
@@ -659,7 +625,7 @@ export function SecurityPage() {
               }`}
             >
               <Radar className="h-3.5 w-3.5" />
-              <span>Fraud Radar & IP Cache</span>
+              <span>Fraud Radar &amp; IP Cache</span>
               {radarAlertCount > 0 ? (
                 <span
                   className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums ${
@@ -678,154 +644,15 @@ export function SecurityPage() {
 
       {activeTab === 'vpn_policy' && canManageSettings ? (
         <div className="space-y-6">
-          {/* Secrets Status Strip */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div className="fintech-card rounded-xl p-4">
-              <p className="text-xs text-slate-400">PROXYCHECK_KEY</p>
-              <div className="mt-2 flex items-center gap-2 text-sm font-medium">
-                {secretsStatus.proxycheckConfigured ? (
-                  <>
-                    <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                    <span className="text-emerald-300">Configured</span>
-                  </>
-                ) : (
-                  <>
-                    <ShieldAlert className="h-4 w-4 text-amber-400" />
-                    <span className="text-amber-300">Not Configured</span>
-                  </>
-                )}
-              </div>
-            </div>
-            <div className="fintech-card rounded-xl p-4">
-              <p className="text-xs text-slate-400">IPAPI_KEY</p>
-              <div className="mt-2 flex items-center gap-2 text-sm font-medium">
-                {secretsStatus.ipapiConfigured ? (
-                  <>
-                    <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                    <span className="text-emerald-300">Configured</span>
-                  </>
-                ) : (
-                  <>
-                    <ShieldAlert className="h-4 w-4 text-amber-400" />
-                    <span className="text-amber-300">Not Configured</span>
-                  </>
-                )}
-              </div>
-            </div>
-            <div className="fintech-card rounded-xl p-4">
-              <p className="text-xs text-slate-400">Engine Readiness</p>
-              <div className="mt-2 flex items-center gap-2 text-sm font-medium">
-                {secretsStatus.anyConfigured ? (
-                  <>
-                    <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                    <span className="text-emerald-300">Provider Active</span>
-                  </>
-                ) : (
-                  <>
-                    <ShieldAlert className="h-4 w-4 text-red-400" />
-                    <span className="text-red-300">No Provider Key Set</span>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Config Form */}
-          <form onSubmit={(e) => void handleSave(e)} className="fintech-card rounded-xl p-6">
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {switches.map((sw) => {
-                const checked = Boolean(config[sw.key]);
-                return (
-                  <label
-                    key={sw.key}
-                    className="flex cursor-pointer items-start justify-between gap-4 rounded-lg border border-slate-800 bg-[#060913] p-4 transition-colors hover:border-slate-700"
-                  >
-                    <div>
-                      <p className="text-sm font-medium text-slate-100">{sw.label}</p>
-                      <p className="mt-0.5 text-xs text-slate-400">{sw.desc}</p>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={(e) =>
-                        setConfig((prev) => ({ ...prev, [sw.key]: e.target.checked }))
-                      }
-                      className="mt-1 h-4 w-4 shrink-0 accent-blue-600"
-                    />
-                  </label>
-                );
-              })}
-            </div>
-
-            <div className="mt-6 grid grid-cols-1 gap-6 border-t border-slate-800/80 pt-6 md:grid-cols-2">
-              <div>
-                <div className="mb-2 flex items-center justify-between text-xs font-medium">
-                  <label htmlFor="vpn-threshold" className="text-slate-300">
-                    VPN Risk Score Threshold
-                  </label>
-                  <span className="font-mono text-sm font-semibold tabular-nums text-blue-400">
-                    {config.vpn_risk_threshold} / 100
-                  </span>
-                </div>
-                <input
-                  id="vpn-threshold"
-                  type="range"
-                  min={20}
-                  max={100}
-                  step={1}
-                  value={config.vpn_risk_threshold}
-                  onChange={(e) =>
-                    setConfig((prev) => ({
-                      ...prev,
-                      vpn_risk_threshold: Number.parseInt(e.target.value, 10) || 65,
-                    }))
-                  }
-                  className="w-full accent-blue-600"
-                />
-                <div className="mt-1 flex justify-between font-mono text-[11px] text-slate-500">
-                  <span>20 (Strictest)</span>
-                  <span>100 (Lenient)</span>
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="max-daily-withdrawals"
-                  className="mb-1.5 block text-xs font-medium text-slate-300"
-                >
-                  Max Daily Withdrawals per User
-                </label>
-                <input
-                  id="max-daily-withdrawals"
-                  type="number"
-                  min={1}
-                  max={50}
-                  value={config.max_daily_withdrawals}
-                  onChange={(e) => {
-                    const parsed = Number.parseInt(e.target.value, 10);
-                    const clamped = Number.isFinite(parsed)
-                      ? Math.min(50, Math.max(1, parsed))
-                      : 1;
-                    setConfig((prev) => ({
-                      ...prev,
-                      max_daily_withdrawals: clamped,
-                    }));
-                  }}
-                  className="h-10 w-full rounded-lg border border-slate-800 bg-[#060913] px-3 font-mono text-sm text-slate-100"
-                />
-              </div>
-            </div>
-
-            <div className="mt-6 flex justify-end">
-              <button
-                type="submit"
-                disabled={saving || loading}
-                className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-500 disabled:opacity-50"
-              >
-                {saving ? 'Saving Rules...' : 'Save Anti-Fraud Policy'}
-              </button>
-            </div>
-          </form>
+          <AntiFraudAutomationControlCenter
+            config={config}
+            setConfig={setConfig}
+            secretsStatus={secretsStatus}
+            setSecretsStatus={setSecretsStatus}
+            loading={loading}
+            canManageSettings={canManageSettings}
+            onSaved={loadConfig}
+          />
 
           {/* Recent VPN Blocks */}
           <div className="fintech-card overflow-hidden rounded-xl">
@@ -887,7 +714,16 @@ export function SecurityPage() {
             )}
           </div>
         </div>
-      ) : (
+      ) : null}
+
+      {activeTab === 'risk_queue' && (canManageUsers || canManageSettings) ? (
+        <FraudRiskQueuePanel
+          canManageUsers={canManageUsers}
+          onSummaryChange={setHighRiskUsersCount}
+        />
+      ) : null}
+
+      {activeTab === 'fraud_radar' && (canManageUsers || canManageSettings) ? (
         <div className="space-y-6">
           {/* Radar Summary Bar + Actions */}
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2085,7 +1921,7 @@ export function SecurityPage() {
             </div>
           ) : null}
         </div>
-      )}
+      ) : null}
 
       {/* Suspend Cluster Confirmation Modal */}
       <Modal

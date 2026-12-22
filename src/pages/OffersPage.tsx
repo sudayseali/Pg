@@ -5,6 +5,8 @@ import {
   Eye,
   EyeOff,
   Globe,
+  PauseCircle,
+  PlayCircle,
   RefreshCw,
   Search,
   Sliders,
@@ -39,6 +41,7 @@ import type {
   OfferProvider,
   ProviderPostback,
   ProviderSyncLog,
+  TopReversedOffer,
 } from '../types/admin';
 
 type OffersSubTab = 'analytics' | 'providers' | 'catalog' | 'conversions' | 'disputes';
@@ -76,6 +79,7 @@ export function OffersPage() {
   const [commission, setCommission] = useState<OfferCommissionConfig>(DEFAULT_COMMISSION_CONFIG);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [savingCommission, setSavingCommission] = useState(false);
+  const [togglingReversedOfferId, setTogglingReversedOfferId] = useState<string | null>(null);
 
   // Providers & Sync
   const [providers, setProviders] = useState<OfferProvider[]>([]);
@@ -505,6 +509,41 @@ export function OffersPage() {
     }
   }
 
+  async function handleToggleReversedOfferStatus(item: TopReversedOffer) {
+    if (!canManageSettings || togglingReversedOfferId) return;
+    const nextActive = !item.is_active;
+    setTogglingReversedOfferId(item.offer_id);
+    try {
+      await adminApi.updateAdminOffer({
+        offerId: item.offer_id,
+        isActive: nextActive,
+      });
+      setAnalytics((prev) =>
+        prev
+          ? {
+              ...prev,
+              topReversedOffers: (prev.topReversedOffers ?? []).map((row) =>
+                row.offer_id === item.offer_id ? { ...row, is_active: nextActive } : row,
+              ),
+            }
+          : prev,
+      );
+      pushToast({
+        variant: 'success',
+        title: nextActive ? 'Offer reactivated' : 'Offer paused',
+        description: `"${item.title}" is now ${nextActive ? 'active' : 'paused'}.`,
+      });
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Failed to update offer status',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setTogglingReversedOfferId(null);
+    }
+  }
+
   async function handleResolveDispute(e: React.FormEvent) {
     e.preventDefault();
     if (!resolveTarget || resolving) return;
@@ -649,6 +688,109 @@ export function OffersPage() {
               </div>
             </div>
           ) : null}
+
+          {/* High Reversal / Auto-Paused Offers */}
+          <div className="fintech-card overflow-hidden rounded-xl">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 px-5 py-3.5">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-100">
+                  High Reversal / Auto-Paused Offers
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Offers monitored by the Group E reversal kill-switch; reactivate or pause directly.
+                </p>
+              </div>
+              <span className="rounded border border-slate-700 bg-[#060913] px-2 py-0.5 font-mono text-[11px] text-slate-300">
+                {(analytics?.topReversedOffers ?? []).length} flagged
+              </span>
+            </div>
+
+            {analyticsLoading ? (
+              <TableSkeleton rows={4} cols={5} />
+            ) : (analytics?.topReversedOffers ?? []).length === 0 ? (
+              <div className="px-5 py-8 text-center text-xs text-slate-400">
+                No high-reversal or auto-paused offers detected.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-800/80 bg-[#060913] text-slate-400">
+                    <tr>
+                      <th className="px-5 py-3">Offer</th>
+                      <th className="px-5 py-3 text-right">Conversions vs Reversals</th>
+                      <th className="px-5 py-3 text-right">Reversal Rate</th>
+                      <th className="px-5 py-3">Status</th>
+                      <th className="px-5 py-3 text-right">Quick Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60">
+                    {(analytics?.topReversedOffers ?? []).map((item) => {
+                      const isBusy = togglingReversedOfferId === item.offer_id;
+                      return (
+                        <tr key={item.offer_id} className="hover:bg-slate-800/30">
+                          <td className="px-5 py-3.5">
+                            <p className="font-medium text-slate-100">{item.title}</p>
+                            <p className="font-mono text-[11px] text-slate-500">
+                              ID: {item.offer_id}
+                            </p>
+                          </td>
+                          <td className="px-5 py-3.5 text-right font-mono tabular-nums text-slate-200">
+                            <span>{formatNumber(item.total_conversions)} conv</span>
+                            <span className="text-slate-500"> / </span>
+                            <span className="font-semibold text-red-300">
+                              {formatNumber(item.reversed_count)} rev
+                            </span>
+                          </td>
+                          <td className="px-5 py-3.5 text-right font-mono font-semibold tabular-nums text-amber-300">
+                            {formatPercent(item.reversal_rate_percent)}
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <span
+                              className={`inline-flex items-center rounded border px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                                item.is_active
+                                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                                  : 'border-red-500/35 bg-red-500/10 text-red-300'
+                              }`}
+                            >
+                              {item.is_active ? 'Active' : 'Auto-Paused'}
+                            </span>
+                          </td>
+                          <td className="px-5 py-3.5 text-right">
+                            {canManageSettings ? (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleToggleReversedOfferStatus(item)}
+                                className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50 ${
+                                  item.is_active
+                                    ? 'border-amber-500/35 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+                                    : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                                }`}
+                              >
+                                {item.is_active ? (
+                                  <>
+                                    <PauseCircle className="h-3 w-3" />
+                                    <span>{isBusy ? 'Updating...' : 'Pause'}</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <PlayCircle className="h-3 w-3" />
+                                    <span>{isBusy ? 'Updating...' : 'Reactivate'}</span>
+                                  </>
+                                )}
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-slate-500">View only</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
 
           <form
             onSubmit={(e) => void handleSaveCommission(e)}

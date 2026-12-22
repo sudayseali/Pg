@@ -14,6 +14,7 @@ import {
   calculateCampaignUnitEconomicsPreview,
   coinsToUsd,
   computePlatformSolvency,
+  DEFAULT_ANTI_FRAUD_CONFIG,
   DEFAULT_OFFERWALL_COMMISSION_CONFIG,
   escapeCsvCell,
   formatAmountByUnit,
@@ -29,16 +30,20 @@ import {
   getTaskCompletedCount,
   getTaskRewardCoins,
   isAdvertiserTask,
+  isFutureTimestamp,
   isImageUrl,
   isRejectedTelegramEmail,
   MAX_BATCH_REJECT_IDS,
+  MAX_TELEGRAM_ALERT_CHAT_IDS,
   normalizeAllowedDevices,
+  normalizeAntiFraudConfig,
   normalizeCpaNetwork,
   normalizeGatewayHealth,
   normalizeTaskCategory,
   parseAllowedCountriesInput,
   parseAutoTelegramProof,
   parseJobLengthMinutes,
+  parseTelegramAlertChatIdsInput,
   StructuredApiError,
   TASK_CATEGORIES,
   toggleAllowedDeviceSelection,
@@ -46,11 +51,13 @@ import {
   usdToCoins,
   validateAdvertiserBalanceAdjustment,
   validateAdvertiserBillingConfig,
+  validateAntiFraudConfig,
   validateBalanceAdjustment,
   validateBatchRejectSelection,
   validateOfferwallCommissionConfig,
   validatePayoutConfig,
   validateRejectReason,
+  validateTelegramAlertChatIds,
   validateTelegramChatId,
 } from './formatters';
 
@@ -995,4 +1002,104 @@ test('validateOfferwallCommissionConfig and default share match backend contract
   );
 });
 
+test('normalizeAntiFraudConfig hydrates defaults including vpn_risk_threshold=66 and all Groups A-F fields', () => {
+  const hydrated = normalizeAntiFraudConfig(null);
+  assert.deepEqual(hydrated, DEFAULT_ANTI_FRAUD_CONFIG);
+  assert.equal(hydrated.vpn_risk_threshold, 66);
+
+  const partial = normalizeAntiFraudConfig({
+    vpn_detection_enabled: true,
+    vpn_auto_suspend_mode: 'temporary_24h',
+    telegram_alert_chat_ids: [' 123456789 ', '-1001234567890', '123456789'],
+    high_risk_threshold: 75,
+  });
+  assert.equal(partial.vpn_detection_enabled, true);
+  assert.equal(partial.vpn_auto_suspend_mode, 'temporary_24h');
+  assert.deepEqual(partial.telegram_alert_chat_ids, ['123456789', '-1001234567890']);
+  assert.equal(partial.high_risk_threshold, 75);
+  assert.equal(partial.auto_pause_high_reversal_offers, true);
+
+  const invalidModeFallback = normalizeAntiFraudConfig({
+    vpn_auto_suspend_mode: 'permanent' as unknown as 'under_review',
+  });
+  assert.equal(invalidModeFallback.vpn_auto_suspend_mode, 'under_review');
+});
+
+test('validateAntiFraudConfig enforces all numeric bounds, suspend mode, and integer rules', () => {
+  assert.deepEqual(validateAntiFraudConfig(DEFAULT_ANTI_FRAUD_CONFIG), { valid: true });
+
+  const outOfRangeCases: Array<[keyof typeof DEFAULT_ANTI_FRAUD_CONFIG, unknown]> = [
+    ['vpn_risk_threshold', 19],
+    ['vpn_risk_threshold', 101],
+    ['max_daily_withdrawals', 0],
+    ['max_daily_withdrawals', 51],
+    ['vpn_cooldown_strikes_24h', 1],
+    ['vpn_cooldown_strikes_24h', 21],
+    ['vpn_cooldown_minutes', 14],
+    ['vpn_cooldown_minutes', 1441],
+    ['vpn_auto_suspend_strikes_24h', 2],
+    ['vpn_auto_suspend_strikes_24h', 51],
+    ['country_hopping_window_hours', 0],
+    ['country_hopping_window_hours', 25],
+    ['country_hopping_distinct_24h_limit', 1],
+    ['country_hopping_distinct_24h_limit', 11],
+    ['high_risk_threshold', 19],
+    ['high_risk_threshold', 96],
+    ['offer_reversal_min_conversions', 2],
+    ['offer_reversal_min_conversions', 51],
+    ['offer_reversal_rate_threshold_percent', 14.9],
+    ['offer_reversal_rate_threshold_percent', 90.1],
+    ['user_reversal_review_threshold', 0],
+    ['user_reversal_review_threshold', 11],
+    ['vpn_cooldown_minutes', 60.5],
+    ['vpn_auto_suspend_mode', 'ban_forever'],
+  ];
+
+  for (const [field, badVal] of outOfRangeCases) {
+    const res = validateAntiFraudConfig({
+      ...DEFAULT_ANTI_FRAUD_CONFIG,
+      [field]: badVal,
+    });
+    assert.equal(res.valid, false, `Expected ${field}=${String(badVal)} to fail validation`);
+  }
+
+  // Fractional reversal rate within [15, 90] is permitted
+  assert.deepEqual(
+    validateAntiFraudConfig({
+      ...DEFAULT_ANTI_FRAUD_CONFIG,
+      offer_reversal_rate_threshold_percent: 37.5,
+    }),
+    { valid: true },
+  );
+});
+
+test('Telegram alert chat IDs parser & validator enforce /^(-)?\\d{5,20}$/ and max 10 IDs', () => {
+  assert.deepEqual(parseTelegramAlertChatIdsInput('123456, -1001234567890; 123456\n987654321'), [
+    '123456',
+    '-1001234567890',
+    '987654321',
+  ]);
+
+  assert.deepEqual(validateTelegramAlertChatIds(['12345', '-1001234567890', '12345']), {
+    valid: true,
+    normalized: ['12345', '-1001234567890'],
+  });
+
+  assert.equal(validateTelegramAlertChatIds(['1234']).valid, false);
+  assert.equal(validateTelegramAlertChatIds(['@channel']).valid, false);
+
+  const elevenIds = Array.from({ length: MAX_TELEGRAM_ALERT_CHAT_IDS + 1 }, (_, i) =>
+    String(100000 + i),
+  );
+  assert.equal(validateTelegramAlertChatIds(elevenIds).valid, false);
+});
+
+test('isFutureTimestamp accurately detects future vs past/invalid ISO timestamps', () => {
+  const refNow = Date.parse('2026-12-22T00:00:00Z');
+  assert.equal(isFutureTimestamp('2026-12-22T02:00:00Z', refNow), true);
+  assert.equal(isFutureTimestamp('2026-12-21T23:59:59Z', refNow), false);
+  assert.equal(isFutureTimestamp('2026-12-22T00:00:00Z', refNow), false);
+  assert.equal(isFutureTimestamp(null, refNow), false);
+  assert.equal(isFutureTimestamp('not-a-date', refNow), false);
+});
 

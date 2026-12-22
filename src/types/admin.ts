@@ -128,6 +128,32 @@ export interface UserReferralRecord {
   } | null;
 }
 
+export type FraudRiskLevel = 'low' | 'medium' | 'high' | 'critical' | 'whitelisted';
+
+export interface UserRiskProfile {
+  risk_score: number;
+  risk_level: FraudRiskLevel | string;
+  risk_reasons?: string[] | null;
+  vpn_strikes_7d?: number | null;
+  country_hops_7d?: number | null;
+  reversals_30d?: number | null;
+  fraud_whitelisted?: boolean | null;
+  offer_cooldown_until?: string | null;
+  withdrawals_frozen?: boolean | null;
+  withdrawals_frozen_reason?: string | null;
+}
+
+export interface UserFraudEvent {
+  id: string;
+  event_type: string;
+  context?: string | null;
+  country_code?: string | null;
+  prev_country_code?: string | null;
+  risk_score?: number | null;
+  details?: Record<string, unknown> | string | null;
+  created_at: string;
+}
+
 export interface UserDetailsResponse {
   user: AppUser;
   transactions: RecentTransaction[];
@@ -136,6 +162,8 @@ export interface UserDetailsResponse {
   offerCompletions: OfferConversion[];
   referrals: UserReferralRecord[];
   referralsCount: number;
+  riskProfile?: UserRiskProfile | null;
+  recentFraudEvents?: UserFraudEvent[];
 }
 
 export interface AppUser {
@@ -160,6 +188,10 @@ export interface AppUser {
   last_country_code?: string | null;
   last_device?: 'android' | 'ios' | 'desktop' | null;
   last_device_updated_at?: string | null;
+  fraud_whitelisted?: boolean | null;
+  withdrawals_frozen?: boolean | null;
+  withdrawals_frozen_reason?: string | null;
+  offer_cooldown_until?: string | null;
   created_at: string;
   last_active_at?: string | null;
 }
@@ -191,6 +223,12 @@ export interface WithdrawalRecord {
   requested_at?: string;
   processed_at?: string | null;
   processed_by?: string | null;
+  risk_score?: number | null;
+  risk_level?: FraudRiskLevel | string | null;
+  risk_reasons?: string[] | null;
+  fraud_whitelisted?: boolean | null;
+  shared_wallet_user_count?: number | null;
+  recent_vpn_blocks?: number | null;
   user?: {
     id: string;
     username?: string | null;
@@ -432,6 +470,15 @@ export interface OfferDispute {
   resolved_at?: string | null;
 }
 
+export interface TopReversedOffer {
+  offer_id: string;
+  title: string;
+  is_active: boolean;
+  total_conversions: number;
+  reversed_count: number;
+  reversal_rate_percent: number;
+}
+
 export interface OfferAnalytics {
   activeOffers: number;
   totalClicks: number;
@@ -441,9 +488,13 @@ export interface OfferAnalytics {
   totalUserRewards: number;
   totalNetMargin: number;
   openDisputes: number;
+  topReversedOffers?: TopReversedOffer[];
 }
 
+export type VpnAutoSuspendMode = 'under_review' | 'temporary_24h';
+
 export interface AntiFraudConfig {
+  // Group A — Core VPN & Context Blocking
   vpn_detection_enabled: boolean;
   max_daily_withdrawals: number;
   block_vpn_on_offers: boolean;
@@ -454,12 +505,39 @@ export interface AntiFraudConfig {
   block_hosting_ips: boolean;
   vpn_risk_threshold: number;
   strict_fail_closed: boolean;
+  // Group B — VPN Auto-Escalation
+  auto_escalate_vpn_enabled: boolean;
+  vpn_cooldown_strikes_24h: number;
+  vpn_cooldown_minutes: number;
+  vpn_auto_suspend_strikes_24h: number;
+  vpn_auto_suspend_mode: VpnAutoSuspendMode;
+  // Group C — Country-Hopping / Impossible Travel Guard
+  country_hopping_detection_enabled: boolean;
+  country_hopping_block_enabled: boolean;
+  country_hopping_window_hours: number;
+  country_hopping_distinct_24h_limit: number;
+  // Group D — Dynamic Risk Score & Payout Protection
+  risk_scoring_enabled: boolean;
+  auto_hold_high_risk_withdrawals: boolean;
+  high_risk_threshold: number;
+  // Group E — Offer Reversal Kill-Switch & Chargeback Hold
+  auto_pause_high_reversal_offers: boolean;
+  offer_reversal_min_conversions: number;
+  offer_reversal_rate_threshold_percent: number;
+  auto_flag_chargeback_users: boolean;
+  user_reversal_review_threshold: number;
+  // Group F — Real-Time Telegram Admin Alerts
+  telegram_admin_alerts_enabled: boolean;
+  telegram_alert_chat_ids: string[];
 }
 
 export interface AntiFraudSecretsStatus {
   proxycheckConfigured: boolean;
   ipapiConfigured: boolean;
   anyConfigured: boolean;
+  telegramBotConfigured?: boolean;
+  envAlertChatIdsConfigured?: boolean;
+  resolvedAlertRecipientsCount?: number;
 }
 
 export interface VpnBlockEventDetails {
@@ -486,9 +564,51 @@ export interface VpnBlockEvent {
 }
 
 export interface AntiFraudResponse {
-  config: AntiFraudConfig;
+  config: Partial<AntiFraudConfig>;
   secretsStatus: AntiFraudSecretsStatus;
   recentVpnBlocks: VpnBlockEvent[];
+}
+
+export interface TestTelegramAdminAlertResponse {
+  sent: boolean;
+  recipientCount: number;
+  message?: string;
+}
+
+export interface FraudRiskQueueSummary {
+  vpnBlocks24h: number;
+  autoEscalated24h: number;
+  activeCooldowns: number;
+  frozenWithdrawalsUsers: number;
+  highRiskUsersCount: number;
+}
+
+export interface FraudRiskQueueUser {
+  user_id: string;
+  telegram_id?: string | number | null;
+  username?: string | null;
+  first_name?: string | null;
+  status: string;
+  wallet_balance?: number | null;
+  last_country_code?: string | null;
+  offer_cooldown_until?: string | null;
+  withdrawals_frozen?: boolean;
+  withdrawals_frozen_reason?: string | null;
+  fraud_whitelisted?: boolean;
+  risk_score: number;
+  risk_level: FraudRiskLevel | string;
+  vpn_strikes_7d?: number;
+  country_hops_7d?: number;
+  reversals_30d?: number;
+  shared_ip_count?: number;
+  shared_wallet_count?: number;
+  reused_proof_count?: number;
+  risk_reasons?: string[];
+}
+
+export interface GetFraudRiskQueueResponse {
+  summary: FraudRiskQueueSummary;
+  users: FraudRiskQueueUser[];
 }
 
 export interface AppSettingItem {

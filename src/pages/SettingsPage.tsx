@@ -979,6 +979,19 @@ export function SettingsPage() {
       ];
       return (
         <div className="space-y-3 rounded-lg border border-slate-800 bg-[#060913] p-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-[11px] text-blue-200">
+            <span>
+              Auto-escalation, country-hopping guard, risk scoring thresholds, reversal kill-switches,
+              and Telegram alerts are managed in the Anti-Fraud Control Center.
+            </span>
+            <Link
+              to="/security"
+              className="font-semibold text-sky-300 hover:text-sky-200 hover:underline whitespace-nowrap"
+            >
+              Open Anti-Fraud &amp; Automation Control Center →
+            </Link>
+          </div>
+
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="set-af-maxwd" className="mb-1 block font-medium text-slate-300">
@@ -1009,12 +1022,12 @@ export function SettingsPage() {
                 type="number"
                 min="20"
                 max="100"
-                value={Number(obj.vpn_risk_threshold ?? 65)}
+                value={Number(obj.vpn_risk_threshold ?? 66)}
                 onChange={(e) =>
                   updateStructuredField(
                     item.key,
                     'vpn_risk_threshold',
-                    Number.parseInt(e.target.value, 10) || 65,
+                    Number.parseInt(e.target.value, 10) || 66,
                   )
                 }
                 className="h-9 w-full rounded-lg border border-slate-800 bg-[#0B1120] px-3 font-mono text-xs text-slate-100"

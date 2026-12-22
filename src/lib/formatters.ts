@@ -1,11 +1,13 @@
 import type {
   AdvertiserWallet,
+  AntiFraudConfig,
   AntiFraudHealthStatus,
   ApiEnvelope,
   ExportAdminReportResponse,
   PaymentGatewayHealthStatus,
   SecurityAndCronHealthStatus,
   TelegramBotHealthStatus,
+  VpnAutoSuspendMode,
 } from '../types/admin';
 
 export class StructuredApiError extends Error {
@@ -1007,4 +1009,260 @@ export function validateOfferwallCommissionConfig(config: {
 
   return { valid: true };
 }
+
+export const DEFAULT_ANTI_FRAUD_CONFIG: AntiFraudConfig = {
+  // Group A — Core VPN & Context Blocking
+  vpn_detection_enabled: false,
+  max_daily_withdrawals: 3,
+  block_vpn_on_offers: true,
+  block_vpn_on_tasks: true,
+  block_vpn_on_checkin: false,
+  block_vpn_on_withdraw: true,
+  block_vpn_on_auth: false,
+  block_hosting_ips: true,
+  vpn_risk_threshold: 66,
+  strict_fail_closed: false,
+  // Group B — VPN Auto-Escalation
+  auto_escalate_vpn_enabled: true,
+  vpn_cooldown_strikes_24h: 3,
+  vpn_cooldown_minutes: 120,
+  vpn_auto_suspend_strikes_24h: 5,
+  vpn_auto_suspend_mode: 'under_review',
+  // Group C — Country-Hopping / Impossible Travel Guard
+  country_hopping_detection_enabled: true,
+  country_hopping_block_enabled: false,
+  country_hopping_window_hours: 2,
+  country_hopping_distinct_24h_limit: 3,
+  // Group D — Dynamic Risk Score & Payout Protection
+  risk_scoring_enabled: true,
+  auto_hold_high_risk_withdrawals: false,
+  high_risk_threshold: 60,
+  // Group E — Offer Reversal Kill-Switch & Chargeback Hold
+  auto_pause_high_reversal_offers: true,
+  offer_reversal_min_conversions: 5,
+  offer_reversal_rate_threshold_percent: 40,
+  auto_flag_chargeback_users: true,
+  user_reversal_review_threshold: 2,
+  // Group F — Real-Time Telegram Admin Alerts
+  telegram_admin_alerts_enabled: false,
+  telegram_alert_chat_ids: [],
+};
+
+export const TELEGRAM_ALERT_CHAT_ID_REGEX = /^-?\d{5,20}$/;
+export const MAX_TELEGRAM_ALERT_CHAT_IDS = 10;
+
+export function parseTelegramAlertChatIdsInput(raw: string): string[] {
+  return Array.from(
+    new Set(
+      raw
+        .split(/[\s,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  );
+}
+
+export function validateTelegramAlertChatIds(ids: unknown): {
+  valid: boolean;
+  normalized: string[];
+  error?: string;
+} {
+  if (ids === undefined || ids === null) {
+    return { valid: true, normalized: [] };
+  }
+  if (!Array.isArray(ids)) {
+    return {
+      valid: false,
+      normalized: [],
+      error: 'Telegram Alert Chat IDs must be an array of numeric chat IDs.',
+    };
+  }
+  const normalized: string[] = [];
+  for (const item of ids) {
+    const trimmed = String(item ?? '').trim();
+    if (!trimmed) continue;
+    if (!TELEGRAM_ALERT_CHAT_ID_REGEX.test(trimmed)) {
+      return {
+        valid: false,
+        normalized: [],
+        error: `Invalid Telegram Chat ID "${trimmed}". Must be numeric (5–20 digits, optional leading "-").`,
+      };
+    }
+    if (!normalized.includes(trimmed)) {
+      normalized.push(trimmed);
+    }
+  }
+  if (normalized.length > MAX_TELEGRAM_ALERT_CHAT_IDS) {
+    return {
+      valid: false,
+      normalized: [],
+      error: `Maximum ${MAX_TELEGRAM_ALERT_CHAT_IDS} Telegram alert chat IDs allowed.`,
+    };
+  }
+  return { valid: true, normalized };
+}
+
+export function normalizeAntiFraudConfig(
+  raw: Partial<AntiFraudConfig> | Record<string, unknown> | null | undefined,
+): AntiFraudConfig {
+  const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const boolVal = (field: keyof AntiFraudConfig, fallback: boolean): boolean =>
+    typeof src[field] === 'boolean' ? (src[field] as boolean) : fallback;
+  const numVal = (field: keyof AntiFraudConfig, fallback: number): number => {
+    const n = Number(src[field]);
+    return src[field] !== undefined && src[field] !== null && src[field] !== '' && Number.isFinite(n)
+      ? n
+      : fallback;
+  };
+  const suspendMode: VpnAutoSuspendMode =
+    src.vpn_auto_suspend_mode === 'temporary_24h' ? 'temporary_24h' : 'under_review';
+  const rawIds = Array.isArray(src.telegram_alert_chat_ids)
+    ? src.telegram_alert_chat_ids.map((v) => String(v ?? '').trim()).filter(Boolean)
+    : DEFAULT_ANTI_FRAUD_CONFIG.telegram_alert_chat_ids;
+
+  return {
+    vpn_detection_enabled: boolVal('vpn_detection_enabled', DEFAULT_ANTI_FRAUD_CONFIG.vpn_detection_enabled),
+    max_daily_withdrawals: numVal('max_daily_withdrawals', DEFAULT_ANTI_FRAUD_CONFIG.max_daily_withdrawals),
+    block_vpn_on_offers: boolVal('block_vpn_on_offers', DEFAULT_ANTI_FRAUD_CONFIG.block_vpn_on_offers),
+    block_vpn_on_tasks: boolVal('block_vpn_on_tasks', DEFAULT_ANTI_FRAUD_CONFIG.block_vpn_on_tasks),
+    block_vpn_on_checkin: boolVal('block_vpn_on_checkin', DEFAULT_ANTI_FRAUD_CONFIG.block_vpn_on_checkin),
+    block_vpn_on_withdraw: boolVal('block_vpn_on_withdraw', DEFAULT_ANTI_FRAUD_CONFIG.block_vpn_on_withdraw),
+    block_vpn_on_auth: boolVal('block_vpn_on_auth', DEFAULT_ANTI_FRAUD_CONFIG.block_vpn_on_auth),
+    block_hosting_ips: boolVal('block_hosting_ips', DEFAULT_ANTI_FRAUD_CONFIG.block_hosting_ips),
+    vpn_risk_threshold: numVal('vpn_risk_threshold', DEFAULT_ANTI_FRAUD_CONFIG.vpn_risk_threshold),
+    strict_fail_closed: boolVal('strict_fail_closed', DEFAULT_ANTI_FRAUD_CONFIG.strict_fail_closed),
+
+    auto_escalate_vpn_enabled: boolVal(
+      'auto_escalate_vpn_enabled',
+      DEFAULT_ANTI_FRAUD_CONFIG.auto_escalate_vpn_enabled,
+    ),
+    vpn_cooldown_strikes_24h: numVal(
+      'vpn_cooldown_strikes_24h',
+      DEFAULT_ANTI_FRAUD_CONFIG.vpn_cooldown_strikes_24h,
+    ),
+    vpn_cooldown_minutes: numVal('vpn_cooldown_minutes', DEFAULT_ANTI_FRAUD_CONFIG.vpn_cooldown_minutes),
+    vpn_auto_suspend_strikes_24h: numVal(
+      'vpn_auto_suspend_strikes_24h',
+      DEFAULT_ANTI_FRAUD_CONFIG.vpn_auto_suspend_strikes_24h,
+    ),
+    vpn_auto_suspend_mode: suspendMode,
+
+    country_hopping_detection_enabled: boolVal(
+      'country_hopping_detection_enabled',
+      DEFAULT_ANTI_FRAUD_CONFIG.country_hopping_detection_enabled,
+    ),
+    country_hopping_block_enabled: boolVal(
+      'country_hopping_block_enabled',
+      DEFAULT_ANTI_FRAUD_CONFIG.country_hopping_block_enabled,
+    ),
+    country_hopping_window_hours: numVal(
+      'country_hopping_window_hours',
+      DEFAULT_ANTI_FRAUD_CONFIG.country_hopping_window_hours,
+    ),
+    country_hopping_distinct_24h_limit: numVal(
+      'country_hopping_distinct_24h_limit',
+      DEFAULT_ANTI_FRAUD_CONFIG.country_hopping_distinct_24h_limit,
+    ),
+
+    risk_scoring_enabled: boolVal('risk_scoring_enabled', DEFAULT_ANTI_FRAUD_CONFIG.risk_scoring_enabled),
+    auto_hold_high_risk_withdrawals: boolVal(
+      'auto_hold_high_risk_withdrawals',
+      DEFAULT_ANTI_FRAUD_CONFIG.auto_hold_high_risk_withdrawals,
+    ),
+    high_risk_threshold: numVal('high_risk_threshold', DEFAULT_ANTI_FRAUD_CONFIG.high_risk_threshold),
+
+    auto_pause_high_reversal_offers: boolVal(
+      'auto_pause_high_reversal_offers',
+      DEFAULT_ANTI_FRAUD_CONFIG.auto_pause_high_reversal_offers,
+    ),
+    offer_reversal_min_conversions: numVal(
+      'offer_reversal_min_conversions',
+      DEFAULT_ANTI_FRAUD_CONFIG.offer_reversal_min_conversions,
+    ),
+    offer_reversal_rate_threshold_percent: numVal(
+      'offer_reversal_rate_threshold_percent',
+      DEFAULT_ANTI_FRAUD_CONFIG.offer_reversal_rate_threshold_percent,
+    ),
+    auto_flag_chargeback_users: boolVal(
+      'auto_flag_chargeback_users',
+      DEFAULT_ANTI_FRAUD_CONFIG.auto_flag_chargeback_users,
+    ),
+    user_reversal_review_threshold: numVal(
+      'user_reversal_review_threshold',
+      DEFAULT_ANTI_FRAUD_CONFIG.user_reversal_review_threshold,
+    ),
+
+    telegram_admin_alerts_enabled: boolVal(
+      'telegram_admin_alerts_enabled',
+      DEFAULT_ANTI_FRAUD_CONFIG.telegram_admin_alerts_enabled,
+    ),
+    telegram_alert_chat_ids: Array.from(new Set(rawIds)),
+  };
+}
+
+export function validateAntiFraudConfig(
+  config: Partial<AntiFraudConfig> | Record<string, unknown>,
+): { valid: boolean; error?: string } {
+  const c = config as Record<string, unknown>;
+  const numericBounds: {
+    field: keyof AntiFraudConfig;
+    label: string;
+    min: number;
+    max: number;
+    integer?: boolean;
+  }[] = [
+    { field: 'vpn_risk_threshold', label: 'VPN Risk Score Threshold', min: 20, max: 100, integer: true },
+    { field: 'max_daily_withdrawals', label: 'Max Daily Withdrawals', min: 1, max: 50, integer: true },
+    { field: 'vpn_cooldown_strikes_24h', label: 'VPN Cooldown Strikes (24h)', min: 2, max: 20, integer: true },
+    { field: 'vpn_cooldown_minutes', label: 'VPN Cooldown Duration (minutes)', min: 15, max: 1440, integer: true },
+    { field: 'vpn_auto_suspend_strikes_24h', label: 'VPN Auto-Suspend Strikes (24h)', min: 3, max: 50, integer: true },
+    { field: 'country_hopping_window_hours', label: 'Country-Hopping Window (hours)', min: 1, max: 24, integer: true },
+    { field: 'country_hopping_distinct_24h_limit', label: 'Distinct Countries Limit (24h)', min: 2, max: 10, integer: true },
+    { field: 'high_risk_threshold', label: 'High Risk Withdrawal Threshold', min: 20, max: 95, integer: true },
+    { field: 'offer_reversal_min_conversions', label: 'Offer Reversal Min Conversions', min: 3, max: 50, integer: true },
+    { field: 'offer_reversal_rate_threshold_percent', label: 'Offer Reversal Rate Threshold (%)', min: 15, max: 90, integer: false },
+    { field: 'user_reversal_review_threshold', label: 'User Reversal Review Threshold', min: 1, max: 10, integer: true },
+  ];
+
+  for (const rule of numericBounds) {
+    const raw = c[rule.field];
+    const val = typeof raw === 'string' ? (raw.trim() === '' ? Number.NaN : Number(raw)) : Number(raw);
+    if (!Number.isFinite(val) || val < rule.min || val > rule.max) {
+      return {
+        valid: false,
+        error: `${rule.label} must be between ${rule.min} and ${rule.max}.`,
+      };
+    }
+    if (rule.integer && !Number.isInteger(val)) {
+      return {
+        valid: false,
+        error: `${rule.label} must be a whole number between ${rule.min} and ${rule.max}.`,
+      };
+    }
+  }
+
+  if (
+    c.vpn_auto_suspend_mode !== 'under_review' &&
+    c.vpn_auto_suspend_mode !== 'temporary_24h'
+  ) {
+    return {
+      valid: false,
+      error: 'VPN Auto-Suspend Mode must be "under_review" or "temporary_24h".',
+    };
+  }
+
+  const chatCheck = validateTelegramAlertChatIds(c.telegram_alert_chat_ids);
+  if (!chatCheck.valid) {
+    return { valid: false, error: chatCheck.error };
+  }
+
+  return { valid: true };
+}
+
+export function isFutureTimestamp(iso: string | null | undefined, nowMs = Date.now()): boolean {
+  if (!iso) return false;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) && ms > nowMs;
+}
+
 

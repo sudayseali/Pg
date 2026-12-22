@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Download, Search, X } from 'lucide-react';
+import { Check, Download, Search, ShieldAlert, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { adminApi } from '../lib/adminApi';
@@ -15,6 +15,7 @@ import {
   validateRejectReason,
 } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
+import { RiskScoreBadge } from '../components/ui/RiskScoreBadge';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { CopyButton } from '../components/ui/CopyButton';
 import { Pagination } from '../components/ui/Pagination';
@@ -30,6 +31,7 @@ export function WithdrawalsPage() {
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('pending');
   const [methodFilter, setMethodFilter] = useState<string>('all');
+  const [highRiskOnly, setHighRiskOnly] = useState(false);
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [page, setPage] = useState(1);
@@ -180,11 +182,13 @@ export function WithdrawalsPage() {
       'method',
       'amount',
       'destination_address',
+      'risk_score',
+      'risk_level',
       'status',
       'tx_hash',
     ];
 
-    const rows = withdrawals.map((w) => {
+    const rows = visibleWithdrawals.map((w) => {
       const username = w.username || w.user?.username;
       const firstName = w.first_name || w.user?.first_name;
       const userLabel = username ? `@${username}` : firstName || w.user_id;
@@ -199,6 +203,8 @@ export function WithdrawalsPage() {
         w.method,
         w.amount,
         destination,
+        w.risk_score ?? 0,
+        w.risk_level ?? '',
         w.status,
         w.tx_hash ?? '',
       ];
@@ -235,6 +241,10 @@ export function WithdrawalsPage() {
       setExportingServer(false);
     }
   }
+
+  const visibleWithdrawals = highRiskOnly
+    ? withdrawals.filter((w) => (w.risk_score ?? 0) >= 60)
+    : withdrawals;
 
   return (
     <div className="space-y-6">
@@ -319,11 +329,23 @@ export function WithdrawalsPage() {
           <option value="trx">TRX (TRON)</option>
         </select>
 
-        {(methodFilter !== 'all' || searchQuery) ? (
+        <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-slate-800 bg-[#060913] px-3 text-xs font-medium text-slate-200 hover:border-amber-500/40">
+          <input
+            type="checkbox"
+            checked={highRiskOnly}
+            onChange={(e) => setHighRiskOnly(e.target.checked)}
+            className="h-3.5 w-3.5 accent-amber-500"
+          />
+          <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
+          <span>High Risk Only (risk_score &gt;= 60)</span>
+        </label>
+
+        {(methodFilter !== 'all' || searchQuery || highRiskOnly) ? (
           <button
             type="button"
             onClick={() => {
               setMethodFilter('all');
+              setHighRiskOnly(false);
               setSearchInput('');
               setSearchQuery('');
               setPage(1);
@@ -344,10 +366,12 @@ export function WithdrawalsPage() {
 
       <div className="fintech-card overflow-hidden rounded-xl">
         {loading ? (
-          <TableSkeleton rows={6} cols={6} />
-        ) : withdrawals.length === 0 ? (
+          <TableSkeleton rows={6} cols={8} />
+        ) : visibleWithdrawals.length === 0 ? (
           <div className="px-6 py-12 text-center text-sm text-slate-400">
-            No {statusFilter === 'all' ? '' : statusFilter} withdrawal requests found.
+            {highRiskOnly && withdrawals.length > 0
+              ? 'No high-risk withdrawals (risk_score >= 60) found on this page.'
+              : `No ${statusFilter === 'all' ? '' : statusFilter} withdrawal requests found.`}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -358,21 +382,34 @@ export function WithdrawalsPage() {
                   <th className="px-5 py-3">Method</th>
                   <th className="px-5 py-3">Destination Address</th>
                   <th className="px-5 py-3 text-right">Amount</th>
+                  <th className="px-5 py-3">Risk Score</th>
                   <th className="px-5 py-3">Status</th>
                   <th className="px-5 py-3 text-right">Requested</th>
                   <th className="px-5 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
-                {withdrawals.map((w) => {
+                {visibleWithdrawals.map((w) => {
                   const username = w.username || w.user?.username;
                   const firstName = w.first_name || w.user?.first_name;
                   const tgId = w.telegram_id || w.user?.telegram_id;
                   const destinationAddress = w.destination_address ?? w.wallet_address ?? '';
                   const requestedAt = w.created_at ?? w.requested_at;
                   const userBalance = w.user?.balance ?? w.user?.wallet_balance;
+                  const riskReasons = w.risk_reasons ?? [];
+                  const isHighRisk = (w.risk_score ?? 0) >= 60 && !w.fraud_whitelisted;
+                  const isCriticalRisk = (w.risk_score ?? 0) >= 80 && !w.fraud_whitelisted;
                   return (
-                    <tr key={w.id} className="hover:bg-slate-800/30">
+                    <tr
+                      key={w.id}
+                      className={`hover:bg-slate-800/30 ${
+                        isCriticalRisk
+                          ? 'border-l-2 border-l-red-500 bg-red-500/5'
+                          : isHighRisk
+                            ? 'border-l-2 border-l-amber-500 bg-amber-500/5'
+                            : ''
+                      }`}
+                    >
                       <td className="px-5 py-3.5">
                         <p className="font-medium text-slate-100">
                           {username ? `@${username}` : firstName || 'User'}
@@ -410,6 +447,34 @@ export function WithdrawalsPage() {
                       </td>
                       <td className="px-5 py-3.5 text-right font-mono font-semibold tabular-nums text-slate-100">
                         {formatUsd(w.amount)}
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <RiskScoreBadge
+                          score={w.risk_score}
+                          level={w.risk_level}
+                          whitelisted={w.fraud_whitelisted}
+                          reasons={riskReasons}
+                        />
+                        {riskReasons.length > 0 ? (
+                          <p
+                            title={riskReasons.join(' · ')}
+                            className="mt-1 max-w-[190px] truncate text-[11px] text-slate-400"
+                          >
+                            {riskReasons[0]}
+                          </p>
+                        ) : (w.shared_wallet_user_count ?? 0) > 1 || (w.recent_vpn_blocks ?? 0) > 0 ? (
+                          <p className="mt-1 font-mono text-[10px] text-amber-300">
+                            {(w.shared_wallet_user_count ?? 0) > 1
+                              ? `Shared wallet (${w.shared_wallet_user_count})`
+                              : ''}
+                            {(w.shared_wallet_user_count ?? 0) > 1 && (w.recent_vpn_blocks ?? 0) > 0
+                              ? ' · '
+                              : ''}
+                            {(w.recent_vpn_blocks ?? 0) > 0
+                              ? `VPN blocks (${w.recent_vpn_blocks})`
+                              : ''}
+                          </p>
+                        ) : null}
                       </td>
                       <td className="px-5 py-3.5">
                         <StatusBadge status={w.status} />
