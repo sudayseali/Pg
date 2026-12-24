@@ -139,6 +139,12 @@ export function MfaEnrollmentCard() {
 
   async function handleUnenroll(factorId: string) {
     if (unenrollingId) return;
+    if (factors.length <= 1) {
+      setErrorMsg(
+        'Cannot remove your last verified authenticator factor. Removing the only verified factor will lock out super_admin access. Enroll a backup authenticator first.',
+      );
+      return;
+    }
     const cleanCode = unenrollCode.replace(/\D/g, '');
     if (cleanCode.length !== 6) {
       setErrorMsg('Enter a fresh 6-digit code from your authenticator app to confirm removal.');
@@ -148,6 +154,21 @@ export function MfaEnrollmentCard() {
     setUnenrollingId(factorId);
     setErrorMsg(null);
     try {
+      const { data: latestFactors, error: listError } = await supabase.auth.mfa.listFactors();
+      if (listError) {
+        throw new Error(listError.message || 'Unable to verify remaining MFA factors.');
+      }
+      const verifiedCount = (latestFactors?.totp ?? []).filter(
+        (f) => f.status === 'verified',
+      ).length;
+      if (verifiedCount <= 1) {
+        setConfirmUnenrollId(null);
+        setUnenrollCode('');
+        throw new Error(
+          'Cannot remove your last verified authenticator factor. Removing the only verified factor will lock out super_admin access. Enroll a backup authenticator first.',
+        );
+      }
+
       const { error: verifyError } = await supabase.auth.mfa.challengeAndVerify({
         factorId,
         code: cleanCode,
@@ -313,83 +334,108 @@ export function MfaEnrollmentCard() {
         </div>
       ) : (
         <div className="space-y-2">
-          {factors.map((factor) => (
-            <div
-              key={factor.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-[#060913] px-4 py-3 text-xs"
-            >
-              <div className="flex items-center gap-2.5">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-                <div>
-                  <p className="font-semibold text-slate-100">
-                    {factor.friendly_name || 'Authenticator App (TOTP)'}
-                  </p>
-                  <p className="font-mono text-[11px] text-slate-400">
-                    ID: {factor.id.slice(0, 12)}
-                    {factor.created_at ? ` · Enrolled ${formatDateTime(factor.created_at)}` : ''}
-                  </p>
+          {factors.length === 1 ? (
+            <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+              <span>
+                Removing the only verified factor will lock out{' '}
+                <span className="font-mono font-semibold text-amber-100">super_admin</span> access.
+                Enroll a backup authenticator before removing this one.
+              </span>
+            </div>
+          ) : null}
+          {factors.map((factor) => {
+            const isLastVerifiedFactor = factors.length <= 1;
+            return (
+              <div
+                key={factor.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-[#060913] px-4 py-3 text-xs"
+              >
+                <div className="flex items-center gap-2.5">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                  <div>
+                    <p className="font-semibold text-slate-100">
+                      {factor.friendly_name || 'Authenticator App (TOTP)'}
+                    </p>
+                    <p className="font-mono text-[11px] text-slate-400">
+                      ID: {factor.id.slice(0, 12)}
+                      {factor.created_at ? ` · Enrolled ${formatDateTime(factor.created_at)}` : ''}
+                    </p>
+                  </div>
                 </div>
-              </div>
 
-              {confirmUnenrollId === factor.id ? (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void handleUnenroll(factor.id);
-                  }}
-                  className="flex flex-wrap items-center gap-2"
-                >
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    maxLength={6}
-                    autoFocus
-                    aria-label="6-digit authenticator code to confirm removal"
-                    value={unenrollCode}
-                    onChange={(e) => {
-                      setUnenrollCode(e.target.value.replace(/\D/g, '').slice(0, 6));
-                      if (errorMsg) setErrorMsg(null);
+                {confirmUnenrollId === factor.id && !isLastVerifiedFactor ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleUnenroll(factor.id);
                     }}
-                    placeholder="6-digit code"
-                    className="h-7 w-28 rounded border border-slate-700 bg-[#0B1120] px-2 font-mono text-[11px] tracking-[0.15em] text-slate-100 placeholder:tracking-normal placeholder:text-slate-500 focus:border-red-500 focus:outline-none"
-                  />
+                    className="flex flex-wrap items-center gap-2"
+                  >
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      autoFocus
+                      aria-label="6-digit authenticator code to confirm removal"
+                      value={unenrollCode}
+                      onChange={(e) => {
+                        setUnenrollCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                        if (errorMsg) setErrorMsg(null);
+                      }}
+                      placeholder="6-digit code"
+                      className="h-7 w-28 rounded border border-slate-700 bg-[#0B1120] px-2 font-mono text-[11px] tracking-[0.15em] text-slate-100 placeholder:tracking-normal placeholder:text-slate-500 focus:border-red-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={unenrollingId === factor.id}
+                      onClick={() => {
+                        setConfirmUnenrollId(null);
+                        setUnenrollCode('');
+                        setErrorMsg(null);
+                      }}
+                      className="rounded border border-slate-700 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+                    >
+                      Keep
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={unenrollingId === factor.id || unenrollCode.length !== 6}
+                      className="rounded bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+                    >
+                      {unenrollingId === factor.id ? 'Removing...' : 'Confirm Remove'}
+                    </button>
+                  </form>
+                ) : (
                   <button
                     type="button"
-                    disabled={unenrollingId === factor.id}
+                    disabled={isLastVerifiedFactor}
+                    title={
+                      isLastVerifiedFactor
+                        ? 'Cannot remove the only verified factor — this would lock out super_admin access. Enroll another authenticator first.'
+                        : 'Remove authenticator factor'
+                    }
                     onClick={() => {
-                      setConfirmUnenrollId(null);
+                      if (isLastVerifiedFactor) {
+                        setErrorMsg(
+                          'Cannot remove your last verified authenticator factor. Removing the only verified factor will lock out super_admin access. Enroll a backup authenticator first.',
+                        );
+                        return;
+                      }
+                      setConfirmUnenrollId(factor.id);
                       setUnenrollCode('');
                       setErrorMsg(null);
                     }}
-                    className="rounded border border-slate-700 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+                    className="inline-flex items-center gap-1 rounded border border-red-500/35 bg-red-500/10 px-2.5 py-1 text-[11px] font-medium text-red-300 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:border-slate-700 disabled:bg-slate-800/60 disabled:text-slate-500 disabled:hover:bg-slate-800/60"
                   >
-                    Keep
+                    <Trash2 className="h-3 w-3" />
+                    <span>Remove</span>
                   </button>
-                  <button
-                    type="submit"
-                    disabled={unenrollingId === factor.id || unenrollCode.length !== 6}
-                    className="rounded bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-red-500 disabled:opacity-50"
-                  >
-                    {unenrollingId === factor.id ? 'Removing...' : 'Confirm Remove'}
-                  </button>
-                </form>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setConfirmUnenrollId(factor.id);
-                    setUnenrollCode('');
-                    setErrorMsg(null);
-                  }}
-                  className="inline-flex items-center gap-1 rounded border border-red-500/35 bg-red-500/10 px-2.5 py-1 text-[11px] font-medium text-red-300 hover:bg-red-500/20"
-                >
-                  <Trash2 className="h-3 w-3" />
-                  <span>Remove</span>
-                </button>
-              )}
-            </div>
-          ))}
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

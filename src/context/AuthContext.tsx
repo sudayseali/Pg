@@ -27,6 +27,19 @@ export interface MfaChallengeState {
   email?: string | null;
 }
 
+export interface MfaRecoveryState {
+  factorId: string;
+  qrCode: string;
+  secret: string;
+  email: string;
+}
+
+const MFA_RECOVERY_FRIENDLY_NAME = 'Payvora Admin Authenticator';
+
+function isMfaRecoveryEnabled(): boolean {
+  return import.meta.env.VITE_ENABLE_MFA_RECOVERY === 'true';
+}
+
 interface AuthContextValue {
   admin: AdminProfile | null;
   stats: DashboardStats | null;
@@ -42,10 +55,14 @@ interface AuthContextValue {
   signingIn: boolean;
   authError: AuthErrorState | null;
   mfaChallenge: MfaChallengeState | null;
+  mfaRecovery: MfaRecoveryState | null;
   verifyingMfa: boolean;
   signIn: (email: string, password: string) => Promise<boolean>;
   verifyMfaCode: (code: string) => Promise<boolean>;
   cancelMfaChallenge: () => Promise<void>;
+  startMfaRecovery: (emailHint?: string | null) => Promise<boolean>;
+  verifyMfaRecoveryCode: (code: string) => Promise<boolean>;
+  cancelMfaRecovery: () => Promise<void>;
   signOut: (reason?: AuthErrorState) => Promise<void>;
   refreshAdminData: (days?: AdminDataDays) => Promise<void>;
   clearAuthError: () => void;
@@ -68,8 +85,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [signingIn, setSigningIn] = useState<boolean>(false);
   const [authError, setAuthError] = useState<AuthErrorState | null>(null);
   const [mfaChallenge, setMfaChallenge] = useState<MfaChallengeState | null>(null);
+  const [mfaRecovery, setMfaRecovery] = useState<MfaRecoveryState | null>(null);
   const [verifyingMfa, setVerifyingMfa] = useState<boolean>(false);
   const lastActivityRef = useRef<number>(Date.now());
+  const recoveryInFlightRef = useRef<boolean>(false);
 
   const clearConsoleState = useCallback(() => {
     setAdmin(null);
@@ -81,6 +100,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setOpenDisputesCount(0);
     setOpenSupportCount(0);
     setMfaChallenge(null);
+    setMfaRecovery(null);
   }, []);
 
   const handleUnauthorized = useCallback(() => {
@@ -150,8 +170,96 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [],
   );
 
+  const startMfaRecovery = useCallback(async (emailHint?: string | null): Promise<boolean> => {
+    if (!isMfaRecoveryEnabled()) {
+      return false;
+    }
+    if (recoveryInFlightRef.current) {
+      return false;
+    }
+    recoveryInFlightRef.current = true;
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const resolvedEmail = emailHint ?? sessionData.session?.user?.email ?? '';
+
+      const { data: factorsData, error: factorsError } = await supabase.auth.mfa.listFactors();
+      if (factorsError) {
+        setMfaRecovery(null);
+        setAuthError({
+          code: 'MFA_RECOVERY_FAILED',
+          message:
+            factorsError.message ||
+            'Unable to inspect existing authenticator factors for recovery.',
+        });
+        return false;
+      }
+
+      const allTotpFactors = (factorsData?.all ?? []).filter((f) => f.factor_type === 'totp');
+      const verifiedTotp =
+        (factorsData?.totp ?? []).find((f) => f.status === 'verified') ??
+        allTotpFactors.find((f) => f.status === 'verified');
+      if (verifiedTotp) {
+        // Never enroll a new recovery factor when a verified TOTP factor already exists
+        setMfaRecovery(null);
+        setAuthError(null);
+        setMfaChallenge({ factorId: verifiedTotp.id, email: resolvedEmail || null });
+        return false;
+      }
+
+      const unverifiedTotpFactors = allTotpFactors.filter((f) => f.status === 'unverified');
+      for (const staleFactor of unverifiedTotpFactors) {
+        try {
+          await supabase.auth.mfa.unenroll({ factorId: staleFactor.id });
+        } catch {
+          // Best-effort cleanup of stale unverified factors before enrolling fresh TOTP
+        }
+      }
+
+      const { data: enrollData, error: enrollError } = await supabase.auth.mfa.enroll({
+        factorType: 'totp',
+        friendlyName: MFA_RECOVERY_FRIENDLY_NAME,
+      });
+      if (enrollError || !enrollData) {
+        setMfaRecovery(null);
+        setAuthError({
+          code: 'MFA_RECOVERY_FAILED',
+          message:
+            enrollError?.message ||
+            'Unable to start authenticator re-enrollment. Please try signing in again.',
+        });
+        return false;
+      }
+
+      setMfaChallenge(null);
+      setAuthError(null);
+      setMfaRecovery({
+        factorId: enrollData.id,
+        qrCode: enrollData.totp.qr_code,
+        secret: enrollData.totp.secret,
+        email: resolvedEmail,
+      });
+      return true;
+    } catch (err) {
+      setMfaRecovery(null);
+      setAuthError({
+        code: 'MFA_RECOVERY_FAILED',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unable to initiate two-factor recovery. Please try again.',
+      });
+      return false;
+    } finally {
+      recoveryInFlightRef.current = false;
+    }
+  }, []);
+
   const hydrateAdminSession = useCallback(
-    async (daysOverride?: AdminDataDays, accessTokenOverride?: string) => {
+    async (
+      daysOverride?: AdminDataDays,
+      accessTokenOverride?: string,
+      skipMfaRecovery = false,
+    ) => {
       setAuthError(null);
       const targetDays = daysOverride ?? selectedDays;
       try {
@@ -176,6 +284,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch (err) {
         if (err instanceof StructuredApiError) {
           if (err.code === 'FORBIDDEN_MFA_REQUIRED') {
+            if (!skipMfaRecovery && isMfaRecoveryEnabled()) {
+              const startedRecovery = await startMfaRecovery();
+              if (startedRecovery) {
+                return false;
+              }
+              // Keep mfaChallenge / recovery error if set by startMfaRecovery
+              return false;
+            }
             setAuthError({ code: err.code, message: err.message });
             return false;
           }
@@ -200,7 +316,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
     },
-    [clearConsoleState, handleUnauthorized, selectedDays],
+    [clearConsoleState, handleUnauthorized, selectedDays, startMfaRecovery],
   );
 
   useEffect(() => {
@@ -243,7 +359,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             prev.code === 'MFA_ASSURANCE_NOT_UPGRADED' ||
             prev.code === 'MFA_VERIFICATION_FAILED' ||
             prev.code === 'MFA_INVALID_CODE' ||
-            prev.code === 'MFA_CHECK_FAILED')
+            prev.code === 'MFA_CHECK_FAILED' ||
+            prev.code === 'MFA_RECOVERY_FAILED')
             ? null
             : prev,
         );
@@ -262,6 +379,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async (email: string, password: string): Promise<boolean> => {
       setAuthError(null);
       setMfaChallenge(null);
+      setMfaRecovery(null);
       const trimmedEmail = email.trim();
       if (!trimmedEmail || !password) {
         setAuthError({
@@ -408,6 +526,93 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [hydrateAdminSession, mfaChallenge, navigate, selectedDays],
   );
 
+  const verifyMfaRecoveryCode = useCallback(
+    async (code: string): Promise<boolean> => {
+      if (!mfaRecovery || !isMfaRecoveryEnabled()) return false;
+      const trimmed = code.trim();
+      if (!/^\d{6}$/.test(trimmed)) {
+        setAuthError({
+          code: 'MFA_INVALID_CODE',
+          message: 'Enter a strictly 6-digit verification code from your authenticator app.',
+        });
+        return false;
+      }
+
+      setVerifyingMfa(true);
+      setAuthError(null);
+      try {
+        const { data, error } = await supabase.auth.mfa.challengeAndVerify({
+          factorId: mfaRecovery.factorId,
+          code: trimmed,
+        });
+
+        if (error) {
+          setAuthError({
+            code: 'MFA_VERIFICATION_FAILED',
+            message: error.message,
+          });
+          return false;
+        }
+
+        if (!data?.access_token || !data?.refresh_token) {
+          setAuthError({
+            code: 'MFA_ASSURANCE_NOT_UPGRADED',
+            message:
+              'Verification succeeded, but no upgraded AAL2 session token was returned. Please try again.',
+          });
+          return false;
+        }
+
+        const { error: setSessionError } = await supabase.auth.setSession({
+          access_token: data.access_token,
+          refresh_token: data.refresh_token,
+        });
+
+        if (setSessionError) {
+          setAuthError({
+            code: 'MFA_ASSURANCE_NOT_UPGRADED',
+            message:
+              setSessionError.message ||
+              'Unable to persist the upgraded AAL2 session. Please try again.',
+          });
+          return false;
+        }
+
+        const { data: aalData, error: aalError } =
+          await supabase.auth.mfa.getAuthenticatorAssuranceLevel(data.access_token);
+
+        if (aalError || aalData?.currentLevel !== 'aal2') {
+          setAuthError({
+            code: 'MFA_ASSURANCE_NOT_UPGRADED',
+            message:
+              aalError?.message ||
+              'Your session assurance level was not upgraded to AAL2. Enter a fresh 6-digit code and try again.',
+          });
+          return false;
+        }
+
+        setMfaRecovery(null);
+        const hydrated = await hydrateAdminSession(selectedDays, data.access_token, true);
+        if (hydrated) {
+          navigate('/', { replace: true });
+        }
+        return hydrated;
+      } catch (err) {
+        setAuthError({
+          code: 'MFA_ASSURANCE_NOT_UPGRADED',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Unable to complete two-factor recovery verification. Please try again.',
+        });
+        return false;
+      } finally {
+        setVerifyingMfa(false);
+      }
+    },
+    [hydrateAdminSession, mfaRecovery, navigate, selectedDays],
+  );
+
   const signOut = useCallback(
     async (reason?: AuthErrorState) => {
       await supabase.auth.signOut();
@@ -421,6 +626,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const cancelMfaChallenge = useCallback(async () => {
     await signOut();
   }, [signOut]);
+
+  const cancelMfaRecovery = useCallback(async () => {
+    const pendingFactorId = mfaRecovery?.factorId;
+    if (pendingFactorId) {
+      try {
+        await supabase.auth.mfa.unenroll({ factorId: pendingFactorId });
+      } catch {
+        // Best-effort cleanup of pending unverified factor
+      }
+    }
+    setMfaRecovery(null);
+    await signOut();
+  }, [mfaRecovery, signOut]);
 
   useEffect(() => {
     if (!admin) return;
@@ -489,10 +707,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         signingIn,
         authError,
         mfaChallenge,
+        mfaRecovery,
         verifyingMfa,
         signIn,
         verifyMfaCode,
         cancelMfaChallenge,
+        startMfaRecovery,
+        verifyMfaRecoveryCode,
+        cancelMfaRecovery,
         signOut,
         refreshAdminData,
         clearAuthError,

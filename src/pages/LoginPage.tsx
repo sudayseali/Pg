@@ -14,6 +14,12 @@ import { useAuth } from '../context/AuthContext';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { isRejectedTelegramEmail } from '../lib/formatters';
 import { BrandMark } from '../components/ui/BrandMark';
+import { CopyButton } from '../components/ui/CopyButton';
+
+function isSafeQrCodeDataUrl(src: string): boolean {
+  const trimmed = src.trim().toLowerCase();
+  return trimmed.startsWith('data:image/svg+xml') || trimmed.startsWith('data:image/png');
+}
 
 export function LoginPage() {
   const {
@@ -22,10 +28,13 @@ export function LoginPage() {
     loading,
     signingIn,
     mfaChallenge,
+    mfaRecovery,
     verifyingMfa,
     signIn,
     verifyMfaCode,
     cancelMfaChallenge,
+    verifyMfaRecoveryCode,
+    cancelMfaRecovery,
     clearAuthError,
   } = useAuth();
   const navigate = useNavigate();
@@ -33,9 +42,14 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [mfaCode, setMfaCode] = useState('');
+  const [recoveryCode, setRecoveryCode] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
 
   const configured = isSupabaseConfigured();
+
+  useEffect(() => {
+    setRecoveryCode('');
+  }, [mfaRecovery?.factorId]);
 
   useEffect(() => {
     if (!loading && admin) {
@@ -77,6 +91,18 @@ export function LoginPage() {
       return;
     }
     await verifyMfaCode(cleaned);
+  }
+
+  async function handleMfaRecoverySubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setLocalError(null);
+    clearAuthError();
+    const trimmed = recoveryCode.trim();
+    if (!/^\d{6}$/.test(trimmed)) {
+      setLocalError('Enter the 6-digit code from your authenticator app.');
+      return;
+    }
+    await verifyMfaRecoveryCode(trimmed);
   }
 
   const displayedError = localError || authError?.message || null;
@@ -156,12 +182,18 @@ export function LoginPage() {
           <div className="fintech-card rounded-2xl p-6 sm:p-8">
             <div className="mb-6">
               <h2 className="text-xl font-semibold tracking-tight text-slate-50">
-                {mfaChallenge ? 'Two-Factor Verification' : 'Administrator Sign-In'}
+                {mfaRecovery
+                  ? 'MFA Recovery Setup'
+                  : mfaChallenge
+                    ? 'Two-Factor Verification'
+                    : 'Administrator Sign-In'}
               </h2>
               <p className="mt-1.5 text-sm text-slate-400">
-                {mfaChallenge
-                  ? `Enter the 6-digit authenticator code for ${mfaChallenge.email || 'your account'}.`
-                  : 'Enter your verified administrator credentials to access the console.'}
+                {mfaRecovery
+                  ? `Re-configure two-factor authentication for ${mfaRecovery.email || 'your account'}.`
+                  : mfaChallenge
+                    ? `Enter the 6-digit authenticator code for ${mfaChallenge.email || 'your account'}.`
+                    : 'Enter your verified administrator credentials to access the console.'}
               </p>
             </div>
 
@@ -182,7 +214,99 @@ export function LoginPage() {
               </div>
             ) : null}
 
-            {mfaChallenge ? (
+            {mfaRecovery ? (
+              <form
+                onSubmit={(e) => void handleMfaRecoverySubmit(e)}
+                noValidate
+                className="space-y-4"
+              >
+                <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-100">
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                  <p className="leading-relaxed">
+                    Two-factor authentication must be re-configured for this account. Scan the QR
+                    code below (or copy the manual setup key) into your authenticator app, then
+                    enter the 6-digit verification code to activate access.
+                  </p>
+                </div>
+
+                <div className="flex flex-col items-center rounded-xl border border-slate-800 bg-[#060913] p-4">
+                  {isSafeQrCodeDataUrl(mfaRecovery.qrCode) ? (
+                    <img
+                      src={mfaRecovery.qrCode}
+                      alt="Scan QR code in your authenticator app"
+                      className="h-44 w-44 rounded-lg border border-slate-700 bg-white p-2"
+                    />
+                  ) : (
+                    <div className="flex h-44 w-44 items-center justify-center rounded-lg border border-slate-700 bg-[#0B1120] p-3 text-center text-xs text-slate-400">
+                      Use the manual setup key below
+                    </div>
+                  )}
+                  <span className="mt-2 text-[11px] text-slate-400">
+                    Scan with Google Authenticator, 1Password, or Authy
+                  </span>
+                </div>
+
+                <div>
+                  <p className="mb-1.5 text-xs font-medium text-slate-300">Manual Setup Key</p>
+                  <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-[#060913] px-3 py-2">
+                    <span className="min-w-0 flex-1 break-all font-mono text-xs text-emerald-300">
+                      {mfaRecovery.secret}
+                    </span>
+                    <CopyButton value={mfaRecovery.secret} label="Copy manual setup key" />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="admin-mfa-recovery-code"
+                    className="mb-1.5 block text-xs font-medium text-slate-300"
+                  >
+                    Authenticator 6-Digit Code
+                  </label>
+                  <div className="relative">
+                    <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                    <input
+                      id="admin-mfa-recovery-code"
+                      name="mfaRecoveryCode"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      autoFocus
+                      value={recoveryCode}
+                      onChange={(e) => {
+                        setRecoveryCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                        if (localError) setLocalError(null);
+                      }}
+                      placeholder="123456"
+                      className="h-11 w-full rounded-lg border border-slate-800 bg-[#060913] pl-10 pr-3.5 font-mono text-base tracking-[0.35em] text-slate-100 placeholder:tracking-normal placeholder:text-slate-600 transition-colors focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/25"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={verifyingMfa || recoveryCode.length !== 6}
+                  className="mt-2 flex h-11 w-full items-center justify-center gap-2 rounded-lg border border-emerald-400/20 bg-gradient-to-b from-emerald-500 to-emerald-600 px-4 text-sm font-semibold text-white shadow-[0_1px_2px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.2)] transition-all hover:from-emerald-400 hover:to-emerald-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <span>{verifyingMfa ? 'Verifying & Activating...' : 'Verify & Activate'}</span>
+                  {!verifyingMfa ? <ArrowRight className="h-4 w-4" /> : null}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={verifyingMfa}
+                  onClick={() => {
+                    setRecoveryCode('');
+                    setLocalError(null);
+                    void cancelMfaRecovery();
+                  }}
+                  className="flex h-10 w-full items-center justify-center rounded-lg border border-slate-700 bg-transparent px-4 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-800 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+              </form>
+            ) : mfaChallenge ? (
               <form onSubmit={(e) => void handleMfaSubmit(e)} noValidate className="space-y-4">
                 <div>
                   <label
