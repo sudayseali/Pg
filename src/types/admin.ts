@@ -96,6 +96,23 @@ export interface TopEarnerRecord {
   status: 'active' | 'suspended' | string;
 }
 
+export type AdminSessionOverrideRole =
+  | 'admin'
+  | 'finance_admin'
+  | 'finance'
+  | 'moderator'
+  | 'support';
+
+export interface AdminSessionPolicy {
+  super_admin_timeout_minutes: number;
+  default_admin_timeout_minutes: number;
+  role_overrides: Partial<Record<AdminSessionOverrideRole, number>>;
+}
+
+export type AdminSessionPolicyResponse = {
+  effectiveIdleTimeoutMinutes: number;
+} & Partial<AdminSessionPolicy>;
+
 export interface GetAdminDataResponse {
   admin: AdminProfile;
   stats: DashboardStats;
@@ -104,6 +121,7 @@ export interface GetAdminDataResponse {
   unitEconomics?: UnitEconomics | null;
   topEarners?: TopEarnerRecord[];
   days?: number;
+  sessionPolicy?: AdminSessionPolicyResponse;
 }
 
 export interface PaginatedTransactionsResponse {

@@ -37,6 +37,7 @@ import {
 } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
 import { MfaEnrollmentCard } from '../components/auth/MfaEnrollmentCard';
+import { SessionTimeoutPolicyCard } from '../components/auth/SessionTimeoutPolicyCard';
 import { AdvertiserDepositGatewaysCard } from '../components/advertisers/AdvertiserDepositGatewaysCard';
 import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
@@ -1673,16 +1674,21 @@ export function SettingsPage() {
       {/* Two-Factor Authentication Enrollment */}
       <MfaEnrollmentCard />
 
+      {/* Super Admin Session Idle Timeout Policy */}
+      <SessionTimeoutPolicyCard />
+
       <div className="fintech-card overflow-hidden rounded-xl">
         {loading ? (
           <TableSkeleton rows={6} cols={4} />
-        ) : settings.length === 0 ? (
+        ) : settings.filter((item) => item.key !== 'admin_session_policy').length === 0 ? (
           <div className="px-6 py-12 text-center text-sm text-slate-400">
             No settings entries returned.
           </div>
         ) : (
           <div className="divide-y divide-slate-800/70">
-            {settings.map((item) => {
+            {settings
+              .filter((item) => item.key !== 'admin_session_policy')
+              .map((item) => {
               const supportsStructured = STRUCTURED_SETTING_KEYS.has(item.key);
               const isRawMode = !supportsStructured || Boolean(rawModeKeys[item.key]);
               const isMultiline =

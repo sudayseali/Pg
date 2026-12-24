@@ -3,13 +3,20 @@ import { useNavigate } from 'react-router-dom';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import {
   adminApi,
+  registerIdleTimeoutHandler,
   registerMfaRequiredHandler,
   registerUnauthorizedHandler,
 } from '../lib/adminApi';
-import { isRejectedTelegramEmail, StructuredApiError } from '../lib/formatters';
+import {
+  DEFAULT_IDLE_TIMEOUT_MINUTES,
+  isRejectedTelegramEmail,
+  parseEffectiveIdleTimeoutMinutes,
+  StructuredApiError,
+} from '../lib/formatters';
 import { hasPermission } from '../lib/rbac';
 import type {
   AdminProfile,
+  AdminSessionPolicyResponse,
   DailySeriesEntry,
   DashboardStats,
   RecentTransaction,
@@ -19,7 +26,64 @@ import type {
 
 export type AdminDataDays = 7 | 14 | 30;
 
-const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const LAST_ACTIVITY_STORAGE_KEY = 'payvora_admin_last_activity_at';
+const IDLE_TIMEOUT_MINUTES_STORAGE_KEY = 'payvora_admin_idle_timeout_minutes';
+const ACTIVITY_WRITE_THROTTLE_MS = 5000;
+
+function readStoredLastActivity(): number | null {
+  try {
+    const raw = window.localStorage.getItem(LAST_ACTIVITY_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredLastActivity(timestamp: number): void {
+  try {
+    window.localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(timestamp));
+  } catch {
+    // Ignore storage errors (private mode / blocked storage)
+  }
+}
+
+function clearStoredLastActivity(): void {
+  try {
+    window.localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function readStoredIdleTimeoutMinutes(): number {
+  try {
+    const raw = window.localStorage.getItem(IDLE_TIMEOUT_MINUTES_STORAGE_KEY);
+    return parseEffectiveIdleTimeoutMinutes(raw, DEFAULT_IDLE_TIMEOUT_MINUTES);
+  } catch {
+    return DEFAULT_IDLE_TIMEOUT_MINUTES;
+  }
+}
+
+function writeStoredIdleTimeoutMinutes(minutes: number): void {
+  try {
+    window.localStorage.setItem(
+      IDLE_TIMEOUT_MINUTES_STORAGE_KEY,
+      String(parseEffectiveIdleTimeoutMinutes(minutes, DEFAULT_IDLE_TIMEOUT_MINUTES)),
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function buildIdleTimeoutError(minutes: number): AuthErrorState {
+  const safeMinutes = parseEffectiveIdleTimeoutMinutes(minutes, DEFAULT_IDLE_TIMEOUT_MINUTES);
+  return {
+    code: 'SESSION_IDLE_TIMEOUT',
+    message: `Signed out after ${safeMinutes} minutes of inactivity. Please sign in again.`,
+  };
+}
 
 export interface AuthErrorState {
   code: string;
@@ -39,6 +103,8 @@ interface AuthContextValue {
   unitEconomics: UnitEconomics | null;
   topEarners: TopEarnerRecord[];
   selectedDays: AdminDataDays;
+  sessionPolicy: AdminSessionPolicyResponse | null;
+  idleTimeoutMinutes: number;
   openDisputesCount: number;
   openSupportCount: number;
   setOpenSupportCount: (count: number) => void;
@@ -51,7 +117,7 @@ interface AuthContextValue {
   verifyMfaCode: (code: string) => Promise<boolean>;
   cancelMfaChallenge: () => Promise<void>;
   signOut: (reason?: AuthErrorState) => Promise<void>;
-  refreshAdminData: (days?: AdminDataDays) => Promise<void>;
+  refreshAdminData: (days?: AdminDataDays, options?: { passive?: boolean }) => Promise<void>;
   clearAuthError: () => void;
 }
 
@@ -66,6 +132,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [unitEconomics, setUnitEconomics] = useState<UnitEconomics | null>(null);
   const [topEarners, setTopEarners] = useState<TopEarnerRecord[]>([]);
   const [selectedDays, setSelectedDays] = useState<AdminDataDays>(14);
+  const [sessionPolicy, setSessionPolicy] = useState<AdminSessionPolicyResponse | null>(null);
   const [openDisputesCount, setOpenDisputesCount] = useState<number>(0);
   const [openSupportCount, setOpenSupportCount] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
@@ -73,13 +140,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [authError, setAuthError] = useState<AuthErrorState | null>(null);
   const [mfaChallenge, setMfaChallenge] = useState<MfaChallengeState | null>(null);
   const [verifyingMfa, setVerifyingMfa] = useState<boolean>(false);
-  const lastActivityRef = useRef<number>(Date.now());
+
+  const idleTimeoutMinutes = parseEffectiveIdleTimeoutMinutes(
+    sessionPolicy?.effectiveIdleTimeoutMinutes,
+    DEFAULT_IDLE_TIMEOUT_MINUTES,
+  );
+  const idleTimeoutMinutesRef = useRef<number>(readStoredIdleTimeoutMinutes());
+  const lastActivityRef = useRef<number>(readStoredLastActivity() ?? Date.now());
+  const lastPersistedActivityRef = useRef<number>(readStoredLastActivity() ?? 0);
   const adminRef = useRef<AdminProfile | null>(null);
   const mfaRedirectInFlightRef = useRef<boolean>(false);
+  const idleLogoutInFlightRef = useRef<boolean>(false);
 
   useEffect(() => {
     adminRef.current = admin;
   }, [admin]);
+
+  useEffect(() => {
+    if (!sessionPolicy) return;
+    const mins = parseEffectiveIdleTimeoutMinutes(
+      sessionPolicy.effectiveIdleTimeoutMinutes,
+      DEFAULT_IDLE_TIMEOUT_MINUTES,
+    );
+    idleTimeoutMinutesRef.current = mins;
+    writeStoredIdleTimeoutMinutes(mins);
+  }, [sessionPolicy]);
+
+  const recordFreshActivity = useCallback(() => {
+    const now = Date.now();
+    lastActivityRef.current = now;
+    lastPersistedActivityRef.current = now;
+    writeStoredLastActivity(now);
+  }, []);
 
   const clearConsoleState = useCallback(() => {
     adminRef.current = null;
@@ -89,12 +181,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setDailySeries([]);
     setUnitEconomics(null);
     setTopEarners([]);
+    setSessionPolicy(null);
     setOpenDisputesCount(0);
     setOpenSupportCount(0);
     setMfaChallenge(null);
   }, []);
 
+  const handleIdleTimeout = useCallback(
+    async (minutesOverride?: number) => {
+      if (idleLogoutInFlightRef.current) return;
+      idleLogoutInFlightRef.current = true;
+      const mins = minutesOverride ?? idleTimeoutMinutesRef.current ?? readStoredIdleTimeoutMinutes();
+      try {
+        clearStoredLastActivity();
+        lastPersistedActivityRef.current = 0;
+        clearConsoleState();
+        setAuthError(buildIdleTimeoutError(mins));
+        await supabase.auth.signOut();
+        navigate('/login', { replace: true });
+      } finally {
+        idleLogoutInFlightRef.current = false;
+      }
+    },
+    [clearConsoleState, navigate],
+  );
+
   const handleUnauthorized = useCallback(() => {
+    clearStoredLastActivity();
+    lastPersistedActivityRef.current = 0;
     clearConsoleState();
     void supabase.auth.signOut();
     navigate('/login', { replace: true });
@@ -149,6 +263,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       void handleMfaRequired();
     });
   }, [handleMfaRequired]);
+
+  useEffect(() => {
+    return registerIdleTimeoutHandler(() => {
+      void handleIdleTimeout();
+    });
+  }, [handleIdleTimeout]);
 
   const checkMfaAssurance = useCallback(
     async (email?: string | null): Promise<'ok' | 'challenge' | 'error'> => {
@@ -208,17 +328,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const hydrateAdminSession = useCallback(
-    async (daysOverride?: AdminDataDays, accessTokenOverride?: string) => {
+    async (
+      daysOverride?: AdminDataDays,
+      accessTokenOverride?: string,
+      options?: { passive?: boolean },
+    ) => {
       setAuthError(null);
       const targetDays = daysOverride ?? selectedDays;
+      const params: { days?: AdminDataDays; passive?: boolean } = { days: targetDays };
+      if (options?.passive) {
+        params.passive = true;
+      }
       try {
-        const data = await adminApi.getAdminData({ days: targetDays }, accessTokenOverride);
+        const data = await adminApi.getAdminData(params, accessTokenOverride);
         setAdmin(data.admin);
         setStats(data.stats);
         setRecentTransactions(data.recentTransactions ?? []);
         setDailySeries(data.dailySeries ?? []);
         setUnitEconomics(data.unitEconomics ?? null);
         setTopEarners(data.topEarners ?? []);
+        if (data.sessionPolicy) {
+          setSessionPolicy(data.sessionPolicy);
+          const effectiveMins = parseEffectiveIdleTimeoutMinutes(
+            data.sessionPolicy.effectiveIdleTimeoutMinutes,
+            DEFAULT_IDLE_TIMEOUT_MINUTES,
+          );
+          idleTimeoutMinutesRef.current = effectiveMins;
+          writeStoredIdleTimeoutMinutes(effectiveMins);
+        }
         if (daysOverride) {
           setSelectedDays(daysOverride);
         }
@@ -228,10 +365,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             ? (data.stats?.openSupportMessages ?? 0)
             : 0,
         );
-        lastActivityRef.current = Date.now();
         return true;
       } catch (err) {
         if (err instanceof StructuredApiError) {
+          if (err.code === 'SESSION_IDLE_TIMEOUT') {
+            await handleIdleTimeout();
+            return false;
+          }
           if (err.code === 'FORBIDDEN_MFA_REQUIRED') {
             await handleMfaRequired(err.message);
             return false;
@@ -257,7 +397,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
     },
-    [clearConsoleState, handleMfaRequired, handleUnauthorized, selectedDays],
+    [clearConsoleState, handleIdleTimeout, handleMfaRequired, handleUnauthorized, selectedDays],
   );
 
   useEffect(() => {
@@ -276,13 +416,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      const storedLastActivity = readStoredLastActivity();
+      const storedTimeoutMinutes = readStoredIdleTimeoutMinutes();
+      const storedTimeoutMs = storedTimeoutMinutes * 60 * 1000;
+      idleTimeoutMinutesRef.current = storedTimeoutMinutes;
+
+      if (storedLastActivity !== null && Date.now() - storedLastActivity >= storedTimeoutMs) {
+        await handleIdleTimeout(storedTimeoutMinutes);
+        if (active) setLoading(false);
+        return;
+      }
+
       const mfaStatus = await checkMfaAssurance(session.user?.email);
       if (mfaStatus !== 'ok') {
         if (active) setLoading(false);
         return;
       }
 
-      await hydrateAdminSession(14);
+      await hydrateAdminSession(14, undefined, { passive: true });
       if (active) setLoading(false);
     }
 
@@ -386,6 +537,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         const hydrated = await hydrateAdminSession(selectedDays);
         if (hydrated) {
+          recordFreshActivity();
           navigate('/', { replace: true });
         }
         return hydrated;
@@ -393,7 +545,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setSigningIn(false);
       }
     },
-    [checkMfaAssurance, hydrateAdminSession, navigate, selectedDays],
+    [checkMfaAssurance, hydrateAdminSession, navigate, recordFreshActivity, selectedDays],
   );
 
   const verifyMfaCode = useCallback(
@@ -490,6 +642,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setMfaChallenge(null);
         const hydrated = await hydrateAdminSession(selectedDays, upgradedAccessToken);
         if (hydrated) {
+          recordFreshActivity();
           navigate('/', { replace: true });
         }
         return hydrated;
@@ -506,11 +659,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setVerifyingMfa(false);
       }
     },
-    [hydrateAdminSession, mfaChallenge, navigate, selectedDays],
+    [hydrateAdminSession, mfaChallenge, navigate, recordFreshActivity, selectedDays],
   );
 
   const signOut = useCallback(
     async (reason?: AuthErrorState) => {
+      clearStoredLastActivity();
+      lastPersistedActivityRef.current = 0;
       await supabase.auth.signOut();
       clearConsoleState();
       setAuthError(reason ?? null);
@@ -525,18 +680,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!admin) return;
-    lastActivityRef.current = Date.now();
 
-    const recordActivity = () => {
-      lastActivityRef.current = Date.now();
+    const existingStored = readStoredLastActivity();
+    if (existingStored === null) {
+      recordFreshActivity();
+    } else {
+      lastActivityRef.current = Math.max(lastActivityRef.current, existingStored);
+      lastPersistedActivityRef.current = existingStored;
+    }
+
+    const checkIdle = (): boolean => {
+      const storedActivity = readStoredLastActivity();
+      const latestActivity =
+        storedActivity !== null
+          ? Math.max(lastActivityRef.current, storedActivity)
+          : lastActivityRef.current;
+      const mins = idleTimeoutMinutesRef.current || readStoredIdleTimeoutMinutes();
+      const timeoutMs = mins * 60 * 1000;
+      if (Date.now() - latestActivity >= timeoutMs) {
+        void handleIdleTimeout(mins);
+        return true;
+      }
+      return false;
     };
 
-    const checkIdle = () => {
-      if (Date.now() - lastActivityRef.current >= IDLE_TIMEOUT_MS) {
-        void signOut({
-          code: 'SESSION_IDLE_TIMEOUT',
-          message: 'Signed out after 30 minutes of inactivity. Please sign in again.',
-        });
+    const recordActivity = () => {
+      if (checkIdle()) return;
+      const now = Date.now();
+      lastActivityRef.current = now;
+      if (now - lastPersistedActivityRef.current >= ACTIVITY_WRITE_THROTTLE_MS) {
+        lastPersistedActivityRef.current = now;
+        writeStoredLastActivity(now);
       }
     };
 
@@ -546,27 +720,58 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    window.addEventListener('mousedown', recordActivity, { passive: true });
+    const handleFocusOrPageShow = () => {
+      checkIdle();
+    };
+
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === IDLE_TIMEOUT_MINUTES_STORAGE_KEY && event.newValue) {
+        idleTimeoutMinutesRef.current = parseEffectiveIdleTimeoutMinutes(
+          event.newValue,
+          DEFAULT_IDLE_TIMEOUT_MINUTES,
+        );
+        checkIdle();
+      } else if (event.key === LAST_ACTIVITY_STORAGE_KEY) {
+        if (event.newValue) {
+          const synced = Number(event.newValue);
+          if (Number.isFinite(synced) && synced > 0) {
+            lastActivityRef.current = Math.max(lastActivityRef.current, synced);
+            lastPersistedActivityRef.current = Math.max(lastPersistedActivityRef.current, synced);
+          }
+        }
+        checkIdle();
+      } else if (event.key === null) {
+        checkIdle();
+      }
+    };
+
+    window.addEventListener('pointerdown', recordActivity, { passive: true });
     window.addEventListener('keydown', recordActivity, { passive: true });
     window.addEventListener('touchstart', recordActivity, { passive: true });
     window.addEventListener('scroll', recordActivity, { passive: true });
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleFocusOrPageShow);
+    window.addEventListener('pageshow', handleFocusOrPageShow);
+    window.addEventListener('storage', handleStorage);
 
     const intervalId = window.setInterval(checkIdle, 15000);
 
     return () => {
-      window.removeEventListener('mousedown', recordActivity);
+      window.removeEventListener('pointerdown', recordActivity);
       window.removeEventListener('keydown', recordActivity);
       window.removeEventListener('touchstart', recordActivity);
       window.removeEventListener('scroll', recordActivity);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleFocusOrPageShow);
+      window.removeEventListener('pageshow', handleFocusOrPageShow);
+      window.removeEventListener('storage', handleStorage);
       window.clearInterval(intervalId);
     };
-  }, [admin, signOut]);
+  }, [admin, handleIdleTimeout, recordFreshActivity]);
 
   const refreshAdminData = useCallback(
-    async (days?: AdminDataDays) => {
-      await hydrateAdminSession(days);
+    async (days?: AdminDataDays, options?: { passive?: boolean }) => {
+      await hydrateAdminSession(days, undefined, options);
     },
     [hydrateAdminSession],
   );
@@ -583,6 +788,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         unitEconomics,
         topEarners,
         selectedDays,
+        sessionPolicy,
+        idleTimeoutMinutes,
         openDisputesCount,
         openSupportCount,
         setOpenSupportCount,

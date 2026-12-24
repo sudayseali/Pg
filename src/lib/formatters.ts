@@ -873,6 +873,91 @@ export const ALLOWED_SETTING_KEYS = [
 ] as const;
 export type AllowedSettingKey = (typeof ALLOWED_SETTING_KEYS)[number];
 
+export const DEFAULT_IDLE_TIMEOUT_MINUTES = 30;
+
+export const ADMIN_SESSION_OVERRIDE_ROLES = [
+  'admin',
+  'finance_admin',
+  'finance',
+  'moderator',
+  'support',
+] as const;
+
+export function parseEffectiveIdleTimeoutMinutes(
+  raw: unknown,
+  fallback = DEFAULT_IDLE_TIMEOUT_MINUTES,
+): number {
+  const num = typeof raw === 'string' ? Number(raw.trim()) : Number(raw);
+  if (!Number.isFinite(num) || num < 1) {
+    return fallback;
+  }
+  return Math.round(num);
+}
+
+export function validateAdminSessionPolicy(input: {
+  super_admin_timeout_minutes: unknown;
+  default_admin_timeout_minutes: unknown;
+  role_overrides?: Record<string, unknown>;
+}): {
+  valid: boolean;
+  value?: {
+    super_admin_timeout_minutes: number;
+    default_admin_timeout_minutes: number;
+    role_overrides: Partial<Record<(typeof ADMIN_SESSION_OVERRIDE_ROLES)[number], number>>;
+  };
+  error?: string;
+} {
+  const parseStrictInt = (raw: unknown): number | null => {
+    if (raw === '' || raw === null || raw === undefined) return null;
+    const str = String(raw).trim();
+    if (!/^\d+$/.test(str)) return null;
+    const parsed = Number.parseInt(str, 10);
+    return Number.isSafeInteger(parsed) ? parsed : null;
+  };
+
+  const superAdminMins = parseStrictInt(input.super_admin_timeout_minutes);
+  if (superAdminMins === null || superAdminMins < 5 || superAdminMins > 120) {
+    return {
+      valid: false,
+      error: 'Super Admin timeout must be a whole number between 5 and 120 minutes.',
+    };
+  }
+
+  const defaultAdminMins = parseStrictInt(input.default_admin_timeout_minutes);
+  if (defaultAdminMins === null || defaultAdminMins < 5 || defaultAdminMins > 240) {
+    return {
+      valid: false,
+      error: 'Default admin timeout must be a whole number between 5 and 240 minutes.',
+    };
+  }
+
+  const role_overrides: Partial<Record<(typeof ADMIN_SESSION_OVERRIDE_ROLES)[number], number>> = {};
+  const rawOverrides = input.role_overrides ?? {};
+  for (const role of ADMIN_SESSION_OVERRIDE_ROLES) {
+    const rawVal = rawOverrides[role];
+    if (rawVal === undefined || rawVal === null || String(rawVal).trim() === '') {
+      continue;
+    }
+    const parsed = parseStrictInt(rawVal);
+    if (parsed === null || parsed < 5 || parsed > 240) {
+      return {
+        valid: false,
+        error: `Override for "${role}" must be a whole number between 5 and 240 minutes (or blank to inherit default).`,
+      };
+    }
+    role_overrides[role] = parsed;
+  }
+
+  return {
+    valid: true,
+    value: {
+      super_admin_timeout_minutes: superAdminMins,
+      default_admin_timeout_minutes: defaultAdminMins,
+      role_overrides,
+    },
+  };
+}
+
 export const TARGET_DEVICE_OPTIONS = [
   { value: 'all', label: 'All Devices', badge: 'All Devices' },
   { value: 'mobile', label: 'Mobile (Android & iOS)', badge: 'Mobile' },

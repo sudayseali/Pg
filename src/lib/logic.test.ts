@@ -42,6 +42,7 @@ import {
   normalizeTaskCategory,
   parseAllowedCountriesInput,
   parseAutoTelegramProof,
+  parseEffectiveIdleTimeoutMinutes,
   parseJobLengthMinutes,
   parseTelegramAlertChatIdsInput,
   StructuredApiError,
@@ -49,6 +50,7 @@ import {
   toggleAllowedDeviceSelection,
   unwrapAdminApiResponse,
   usdToCoins,
+  validateAdminSessionPolicy,
   validateAdvertiserBalanceAdjustment,
   validateAdvertiserBillingConfig,
   validateAntiFraudConfig,
@@ -1103,3 +1105,83 @@ test('isFutureTimestamp accurately detects future vs past/invalid ISO timestamps
   assert.equal(isFutureTimestamp('not-a-date', refNow), false);
 });
 
+test('parseEffectiveIdleTimeoutMinutes falls back safely to 30 for invalid values', () => {
+  assert.equal(parseEffectiveIdleTimeoutMinutes(15), 15);
+  assert.equal(parseEffectiveIdleTimeoutMinutes('45'), 45);
+  assert.equal(parseEffectiveIdleTimeoutMinutes(0), 30);
+  assert.equal(parseEffectiveIdleTimeoutMinutes(-5), 30);
+  assert.equal(parseEffectiveIdleTimeoutMinutes(null), 30);
+  assert.equal(parseEffectiveIdleTimeoutMinutes('invalid'), 30);
+});
+
+test('validateAdminSessionPolicy enforces integer bounds and optional role overrides', () => {
+  assert.deepEqual(
+    validateAdminSessionPolicy({
+      super_admin_timeout_minutes: '15',
+      default_admin_timeout_minutes: 60,
+      role_overrides: {
+        admin: '45',
+        finance_admin: '',
+        finance: '120',
+        moderator: undefined,
+        support: '  ',
+      },
+    }),
+    {
+      valid: true,
+      value: {
+        super_admin_timeout_minutes: 15,
+        default_admin_timeout_minutes: 60,
+        role_overrides: {
+          admin: 45,
+          finance: 120,
+        },
+      },
+    },
+  );
+
+  assert.equal(
+    validateAdminSessionPolicy({
+      super_admin_timeout_minutes: 4,
+      default_admin_timeout_minutes: 30,
+    }).valid,
+    false,
+  );
+  assert.equal(
+    validateAdminSessionPolicy({
+      super_admin_timeout_minutes: 121,
+      default_admin_timeout_minutes: 30,
+    }).valid,
+    false,
+  );
+  assert.equal(
+    validateAdminSessionPolicy({
+      super_admin_timeout_minutes: 30.5,
+      default_admin_timeout_minutes: 30,
+    }).valid,
+    false,
+  );
+  assert.equal(
+    validateAdminSessionPolicy({
+      super_admin_timeout_minutes: 30,
+      default_admin_timeout_minutes: 241,
+    }).valid,
+    false,
+  );
+  assert.equal(
+    validateAdminSessionPolicy({
+      super_admin_timeout_minutes: 30,
+      default_admin_timeout_minutes: 30,
+      role_overrides: { support: 2 },
+    }).valid,
+    false,
+  );
+  assert.equal(
+    validateAdminSessionPolicy({
+      super_admin_timeout_minutes: 30,
+      default_admin_timeout_minutes: 30,
+      role_overrides: { moderator: '12.5' },
+    }).valid,
+    false,
+  );
+});

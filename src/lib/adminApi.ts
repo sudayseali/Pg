@@ -68,6 +68,7 @@ import type {
 
 let unauthorizedHandler: (() => void) | null = null;
 let mfaRequiredHandler: (() => void) | null = null;
+let idleTimeoutHandler: (() => void) | null = null;
 
 export function registerUnauthorizedHandler(handler: () => void): () => void {
   unauthorizedHandler = handler;
@@ -83,6 +84,15 @@ export function registerMfaRequiredHandler(handler: () => void): () => void {
   return () => {
     if (mfaRequiredHandler === handler) {
       mfaRequiredHandler = null;
+    }
+  };
+}
+
+export function registerIdleTimeoutHandler(handler: () => void): () => void {
+  idleTimeoutHandler = handler;
+  return () => {
+    if (idleTimeoutHandler === handler) {
+      idleTimeoutHandler = null;
     }
   };
 }
@@ -169,6 +179,15 @@ export async function callAdminApi<T>(
     return initial.data;
   }
 
+  if (initial.error?.code === 'SESSION_IDLE_TIMEOUT') {
+    if (idleTimeoutHandler) {
+      idleTimeoutHandler();
+    } else if (unauthorizedHandler) {
+      unauthorizedHandler();
+    }
+    throw initial.error;
+  }
+
   const isInitialMfaRequired = initial.error?.code === 'FORBIDDEN_MFA_REQUIRED';
   const isInitialUnauthorized =
     initial.status === 401 || initial.error?.code === 'INVALID_TOKEN';
@@ -192,6 +211,15 @@ export async function callAdminApi<T>(
     return retried.data;
   }
 
+  if (retried.error?.code === 'SESSION_IDLE_TIMEOUT') {
+    if (idleTimeoutHandler) {
+      idleTimeoutHandler();
+    } else if (unauthorizedHandler) {
+      unauthorizedHandler();
+    }
+    throw retried.error;
+  }
+
   if (retried.error?.code === 'FORBIDDEN_MFA_REQUIRED') {
     if (mfaRequiredHandler) mfaRequiredHandler();
     throw retried.error;
@@ -211,8 +239,10 @@ export async function callAdminApi<T>(
 
 export const adminApi = {
   // A. Dashboard Overview
-  getAdminData: (params?: { days?: 7 | 14 | 30 }, accessTokenOverride?: string) =>
-    callAdminApi<GetAdminDataResponse>('get_admin_data', params ?? {}, accessTokenOverride),
+  getAdminData: (
+    params?: { days?: 7 | 14 | 30; passive?: boolean },
+    accessTokenOverride?: string,
+  ) => callAdminApi<GetAdminDataResponse>('get_admin_data', params ?? {}, accessTokenOverride),
   getDashboardStats: () => callAdminApi<GetAdminDataResponse>('get_dashboard_stats'),
 
   // B. User & Wallet Management
