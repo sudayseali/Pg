@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import { ArrowLeftRight, Download, Search, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { useUrlState } from '../hooks/useUrlState';
 import { adminApi } from '../lib/adminApi';
 import { hasPermission } from '../lib/rbac';
 import { getTransactionBadgeMeta } from '../lib/activityChart';
@@ -15,6 +15,7 @@ import {
   triggerCsvDownload,
 } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
+import { EntityRefLink } from '../components/ui/EntityRefLink';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { Pagination } from '../components/ui/Pagination';
 import { TableSkeleton } from '../components/ui/Skeletons';
@@ -47,19 +48,26 @@ const TRANSACTION_STATUSES = [
 export function TransactionsPage() {
   const { admin } = useAuth();
   const { pushToast } = useToast();
-  const [searchParams] = useSearchParams();
+  const { q: urlQ, status: urlStatus, getParam, setParams } = useUrlState();
 
   const permitted = hasPermission(admin?.role, 'view_transactions');
 
-  const initialUserId = searchParams.get('userId') ?? '';
-  const [searchInput, setSearchInput] = useState('');
-  const [activeSearch, setActiveSearch] = useState('');
+  const initialUserId = getParam('userId');
+  const initialType = getParam('type') || 'all';
+  const [searchInput, setSearchInput] = useState(urlQ);
+  const [activeSearch, setActiveSearch] = useState(urlQ);
   const [userIdInput, setUserIdInput] = useState(initialUserId);
   const [activeUserId, setActiveUserId] = useState(initialUserId);
-  const [typeFilter, setTypeFilter] = useState<string>('all');
-  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [typeFilter, setTypeFilter] = useState<string>(initialType);
+  const [statusFilter, setStatusFilter] = useState<string>(urlStatus || 'all');
   const [page, setPage] = useState(1);
   const limit = 30;
+
+  useEffect(() => {
+    setSearchInput(urlQ);
+    setActiveSearch(urlQ);
+    setPage(1);
+  }, [urlQ]);
 
   const [transactions, setTransactions] = useState<RecentTransaction[]>([]);
   const [total, setTotal] = useState(0);
@@ -101,9 +109,17 @@ export function TransactionsPage() {
 
   function handleSearchSubmit(e: React.FormEvent) {
     e.preventDefault();
+    const nextSearch = searchInput.trim();
+    const nextUserId = userIdInput.trim();
     setPage(1);
-    setActiveSearch(searchInput.trim());
-    setActiveUserId(userIdInput.trim());
+    setActiveSearch(nextSearch);
+    setActiveUserId(nextUserId);
+    setParams({
+      q: nextSearch || null,
+      userId: nextUserId || null,
+      type: typeFilter === 'all' ? null : typeFilter,
+      status: statusFilter === 'all' ? null : statusFilter,
+    });
   }
 
   function handleResetFilters() {
@@ -114,6 +130,7 @@ export function TransactionsPage() {
     setTypeFilter('all');
     setStatusFilter('all');
     setPage(1);
+    setParams({ q: null, userId: null, type: null, status: null });
   }
 
   function handleExportCsv() {
@@ -282,8 +299,10 @@ export function TransactionsPage() {
           aria-label="Filter by transaction type"
           value={typeFilter}
           onChange={(e) => {
-            setTypeFilter(e.target.value);
+            const next = e.target.value;
+            setTypeFilter(next);
             setPage(1);
+            setParams({ type: next === 'all' ? null : next });
           }}
           className="h-9 rounded-lg border border-slate-800 bg-[#060913] px-3 text-xs text-slate-200 focus:border-blue-500 focus:outline-none"
         >
@@ -298,8 +317,10 @@ export function TransactionsPage() {
           aria-label="Filter by transaction status"
           value={statusFilter}
           onChange={(e) => {
-            setStatusFilter(e.target.value);
+            const next = e.target.value;
+            setStatusFilter(next);
             setPage(1);
+            setParams({ status: next === 'all' ? null : next });
           }}
           className="h-9 rounded-lg border border-slate-800 bg-[#060913] px-3 text-xs text-slate-200 focus:border-blue-500 focus:outline-none"
         >
@@ -371,19 +392,33 @@ export function TransactionsPage() {
                   return (
                     <tr key={tx.id} className="hover:bg-slate-800/30">
                       <td className="px-5 py-3.5">
-                        <p className="font-mono text-xs font-semibold text-slate-200">
-                          {ref || tx.id.slice(0, 14)}
-                        </p>
+                        <EntityRefLink
+                          type={
+                            tx.type.includes('withdrawal') && ref
+                              ? 'withdrawal'
+                              : 'transaction'
+                          }
+                          id={ref || tx.id}
+                          label={ref ? (ref.length > 16 ? `${ref.slice(0, 14)}…` : ref) : `tx · ${tx.id.slice(0, 8)}…`}
+                        />
                         {tx.description ? (
-                          <p className="mt-0.5 max-w-sm truncate text-xs text-slate-400">
+                          <p className="mt-1 max-w-sm truncate text-xs text-slate-400">
                             {tx.description}
                           </p>
                         ) : null}
                       </td>
                       <td className="px-5 py-3.5 text-xs">
-                        <p className="font-medium text-slate-200">
-                          {username ? `@${username}` : tx.user_email || tx.user_id || '—'}
-                        </p>
+                        {tx.user_id || tx.user?.id ? (
+                          <EntityRefLink
+                            type="user"
+                            id={tx.user_id || tx.user?.id}
+                            label={username ? `@${username}` : tx.user_email || undefined}
+                          />
+                        ) : (
+                          <p className="font-medium text-slate-200">
+                            {username ? `@${username}` : tx.user_email || '—'}
+                          </p>
+                        )}
                         {tgId ? (
                           <p className="mt-0.5 font-mono text-[11px] text-slate-400">
                             TG: {tgId}

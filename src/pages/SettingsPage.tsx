@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
+import { useUrlState } from '../hooks/useUrlState';
 import {
   Activity,
   AlertTriangle,
@@ -135,9 +136,31 @@ function parseFlexibleSettingValue(raw: string, originalValue?: unknown): {
   return { valid: true, value: raw };
 }
 
+const SETTING_SECTION_ANCHORS: Record<string, string> = {
+  payout_config: 'payouts',
+  referral_config: 'referrals',
+  advertiser_config: 'advertisers',
+  offerwall_commission_config: 'offers',
+  maintenance_mode: 'maintenance',
+  daily_checkin_config: 'daily-checkin',
+  anti_fraud_config: 'anti-fraud',
+};
+
+const SETTINGS_NAV_LINKS = [
+  { id: 'diagnostics', label: 'Diagnostics' },
+  { id: 'payouts', label: 'Payouts' },
+  { id: 'referrals', label: 'Referrals' },
+  { id: 'advertisers', label: 'Advertisers' },
+  { id: 'offers', label: 'Offers' },
+  { id: 'maintenance', label: 'Maintenance' },
+  { id: 'session-policy', label: 'Session Policy' },
+];
+
 export function SettingsPage() {
   const { admin } = useAuth();
   const { pushToast } = useToast();
+  const { section: urlSection, setSection } = useUrlState();
+  const location = useLocation();
 
   const permitted = hasPermission(admin?.role, 'manage_settings');
   const [settings, setSettings] = useState<AppSettingItem[]>([]);
@@ -241,6 +264,20 @@ export function SettingsPage() {
     void loadSettings();
     void loadSystemHealth(false);
   }, [loadSettings, loadSystemHealth]);
+
+  useEffect(() => {
+    const targetId = urlSection || location.hash.replace(/^#/, '');
+    if (!targetId || loading) return;
+    const timer = window.setTimeout(() => {
+      const el =
+        document.getElementById(targetId) ||
+        document.getElementById(`setting-${targetId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, 100);
+    return () => window.clearTimeout(timer);
+  }, [urlSection, location.hash, loading]);
 
   if (!permitted) {
     return <AccessDenied role={admin?.role} required="System Settings" />;
@@ -1504,8 +1541,36 @@ export function SettingsPage() {
         </button>
       </div>
 
+      {/* Section Quick-Jump Bar */}
+      <nav
+        aria-label="Settings sections"
+        className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-800/80 bg-[#0B1120] p-1.5"
+      >
+        {SETTINGS_NAV_LINKS.map((item) => {
+          const active = urlSection === item.id || location.hash === `#${item.id}`;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setSection(item.id);
+                const el = document.getElementById(item.id);
+                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                active
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100'
+              }`}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </nav>
+
       {/* Integrations & Webhook Health Monitor */}
-      <div className="fintech-card space-y-4 rounded-xl p-5">
+      <div id="diagnostics" className="fintech-card scroll-mt-20 space-y-4 rounded-xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-4">
           <div className="flex items-start gap-3">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-blue-500/30 bg-blue-600/15 text-sky-400">
@@ -1675,7 +1740,9 @@ export function SettingsPage() {
       <MfaEnrollmentCard />
 
       {/* Super Admin Session Idle Timeout Policy */}
-      <SessionTimeoutPolicyCard />
+      <div id="session-policy" className="scroll-mt-20">
+        <SessionTimeoutPolicyCard />
+      </div>
 
       <div className="fintech-card overflow-hidden rounded-xl">
         {loading ? (
@@ -1693,11 +1760,16 @@ export function SettingsPage() {
               const isRawMode = !supportsStructured || Boolean(rawModeKeys[item.key]);
               const isMultiline =
                 (rawDrafts[item.key] ?? '').includes('\n') || typeof item.value === 'object';
+              const anchorId = SETTING_SECTION_ANCHORS[item.key] ?? `setting-${item.key}`;
+              const isTargeted = urlSection === anchorId || urlSection === item.key;
 
               return (
                 <div
                   key={item.key}
-                  className="grid grid-cols-1 gap-4 p-5 lg:grid-cols-12 lg:items-start"
+                  id={anchorId}
+                  className={`scroll-mt-20 grid grid-cols-1 gap-4 p-5 lg:grid-cols-12 lg:items-start ${
+                    isTargeted ? 'bg-blue-500/[0.06] ring-1 ring-inset ring-blue-500/30' : ''
+                  }`}
                 >
                   <div className="space-y-2 lg:col-span-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">

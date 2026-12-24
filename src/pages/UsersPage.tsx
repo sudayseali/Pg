@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   ArrowRight,
   CheckCircle2,
@@ -45,8 +45,10 @@ import { StatusBadge } from '../components/ui/StatusBadge';
 import { Pagination } from '../components/ui/Pagination';
 import { Modal } from '../components/ui/Modal';
 import { TableSkeleton } from '../components/ui/Skeletons';
-import { EntityTimelinePanel } from '../components/traceability/EntityTimelinePanel';
-import { AdminNotesPanel } from '../components/traceability/AdminNotesPanel';
+import { EntityTimelinePanel } from '../components/shared/EntityTimelinePanel';
+import { AdminNotesPanel } from '../components/shared/AdminNotesPanel';
+import { EntityRefLink } from '../components/ui/EntityRefLink';
+import { useUrlState } from '../hooks/useUrlState';
 import {
   FraudUserActionModals,
   type FreezeWithdrawalsModalTarget,
@@ -71,11 +73,16 @@ type UserDetailTab =
   | 'timeline'
   | 'notes';
 
+const VALID_USER_STATUSES: UserStatusFilter[] = ['all', 'active', 'suspended', 'under_review'];
+
 export function UsersPage() {
   const { admin, refreshAdminData } = useAuth();
   const { pushToast } = useToast();
-  const [searchParams] = useSearchParams();
-  const initialQuery = searchParams.get('q') ?? '';
+  const { q: urlQuery, status: urlStatus, id: urlId, setParams, setId, clearId } = useUrlState();
+  const initialQuery = urlQuery ?? '';
+  const initialStatus: UserStatusFilter = VALID_USER_STATUSES.includes(urlStatus as UserStatusFilter)
+    ? (urlStatus as UserStatusFilter)
+    : 'all';
 
   const canManageUsers = hasPermission(admin?.role, 'manage_users');
   const canManageBalances = hasPermission(admin?.role, 'manage_balances');
@@ -84,19 +91,26 @@ export function UsersPage() {
 
   const [searchInput, setSearchInput] = useState(initialQuery);
   const [searchQuery, setSearchQuery] = useState(initialQuery);
-  const [statusFilter, setStatusFilter] = useState<UserStatusFilter>('all');
+  const [statusFilter, setStatusFilter] = useState<UserStatusFilter>(initialStatus);
   const [page, setPage] = useState(1);
   const limit = 20;
   const [users, setUsers] = useState<AppUser[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const lastAutoOpenedIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    const qParam = searchParams.get('q') ?? '';
-    setSearchInput(qParam);
-    setSearchQuery(qParam);
+    setSearchInput(urlQuery);
+    setSearchQuery(urlQuery);
     setPage(1);
-  }, [searchParams]);
+  }, [urlQuery]);
+
+  useEffect(() => {
+    if (urlStatus && VALID_USER_STATUSES.includes(urlStatus as UserStatusFilter)) {
+      setStatusFilter(urlStatus as UserStatusFilter);
+      setPage(1);
+    }
+  }, [urlStatus]);
 
   // Status modal
   const [statusTarget, setStatusTarget] = useState<AppUser | null>(null);
@@ -172,11 +186,17 @@ export function UsersPage() {
 
   function handleSearchSubmit(e: React.FormEvent) {
     e.preventDefault();
+    const trimmed = searchInput.trim();
     setPage(1);
-    setSearchQuery(searchInput.trim());
+    setSearchQuery(trimmed);
+    setParams({ q: trimmed || null });
   }
 
-  async function openUserDetails(u: AppUser) {
+  const openUserDetails = useCallback(async (u: AppUser, syncUrl = true) => {
+    if (syncUrl) {
+      lastAutoOpenedIdRef.current = u.id;
+      setId(u.id);
+    }
     setDetailUser(u);
     setDetailData(null);
     setDetailError(null);
@@ -198,7 +218,25 @@ export function UsersPage() {
     } finally {
       setDetailLoading(false);
     }
-  }
+  }, [pushToast, setId]);
+
+  useEffect(() => {
+    if (!urlId || (!canManageUsers && !canManageBalances)) {
+      lastAutoOpenedIdRef.current = null;
+      return;
+    }
+    if (lastAutoOpenedIdRef.current === urlId) return;
+    lastAutoOpenedIdRef.current = urlId;
+    const match = users.find((u) => u.id === urlId);
+    const placeholder: AppUser = match ?? {
+      id: urlId,
+      telegram_id: 0,
+      balance: 0,
+      status: 'active',
+      created_at: '',
+    };
+    void openUserDetails(placeholder, false);
+  }, [urlId, users, canManageUsers, canManageBalances, openUserDetails]);
 
   async function handleVerifyChannels(userId: string) {
     if (!canManageUsers || checkingChannels) return;
@@ -491,8 +529,10 @@ export function UsersPage() {
             aria-label="Filter users by status"
             value={statusFilter}
             onChange={(e) => {
-              setStatusFilter(e.target.value as UserStatusFilter);
+              const nextStatus = e.target.value as UserStatusFilter;
+              setStatusFilter(nextStatus);
               setPage(1);
+              setParams({ status: nextStatus === 'all' ? null : nextStatus });
             }}
             className="h-10 rounded-lg border border-slate-800 bg-[#0B1120] px-3 text-xs font-medium text-slate-200 focus:border-blue-500 focus:outline-none"
           >
@@ -513,6 +553,7 @@ export function UsersPage() {
                 if (!next.trim() && searchQuery) {
                   setSearchQuery('');
                   setPage(1);
+                  setParams({ q: null });
                 }
               }}
               placeholder="Username, first name, or TG ID"
@@ -711,6 +752,8 @@ export function UsersPage() {
           setDetailUser(null);
           setDetailData(null);
           setDetailError(null);
+          lastAutoOpenedIdRef.current = null;
+          clearId();
         }}
         maxWidthClass="max-w-4xl"
       >
@@ -1313,8 +1356,19 @@ export function UsersPage() {
                         return (
                           <tr key={tx.id}>
                             <td className="px-4 py-2.5 text-slate-200">{typeMeta.label}</td>
-                            <td className="max-w-xs truncate px-4 py-2.5 text-slate-300">
-                              {tx.description || tx.reference || tx.reference_id || '—'}
+                            <td className="max-w-xs px-4 py-2.5 text-slate-300">
+                              <div className="truncate">
+                                {tx.description || tx.reference || tx.reference_id || '—'}
+                              </div>
+                              {tx.reference || tx.reference_id ? (
+                                <div className="mt-0.5">
+                                  <EntityRefLink
+                                    type="transaction"
+                                    id={String(tx.reference || tx.reference_id)}
+                                    hideTypePrefix
+                                  />
+                                </div>
+                              ) : null}
                             </td>
                             <td className="px-4 py-2.5">
                               <StatusBadge status={tx.status || 'completed'} />
@@ -1362,7 +1416,10 @@ export function UsersPage() {
                             {w.method}
                           </td>
                           <td className="px-4 py-2.5 font-mono text-slate-300">
-                            {truncateMiddle(w.destination_address ?? w.wallet_address)}
+                            <div>{truncateMiddle(w.destination_address ?? w.wallet_address)}</div>
+                            <div className="mt-0.5">
+                              <EntityRefLink type="withdrawal" id={w.id} hideTypePrefix />
+                            </div>
                           </td>
                           <td className="px-4 py-2.5">
                             <StatusBadge status={w.status} />
@@ -1401,7 +1458,11 @@ export function UsersPage() {
                       {detailData.submissions.map((s) => (
                         <tr key={s.id}>
                           <td className="px-4 py-2.5 text-slate-200">
-                            {s.task_title || s.task?.title || s.task_id}
+                            <div>{s.task_title || s.task?.title || s.task_id}</div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                              {s.task_id ? <EntityRefLink type="task" id={s.task_id} /> : null}
+                              <EntityRefLink type="submission" id={s.id} />
+                            </div>
                           </td>
                           <td className="px-4 py-2.5">
                             <StatusBadge status={s.status} />
@@ -1446,7 +1507,12 @@ export function UsersPage() {
                       {detailData.offerCompletions.map((oc) => (
                         <tr key={oc.id}>
                           <td className="px-4 py-2.5 text-slate-200">
-                            {oc.offer_title || oc.offer_id || 'Offer Completion'}
+                            <div>{oc.offer_title || oc.offer_id || 'Offer Completion'}</div>
+                            {oc.offer_id ? (
+                              <div className="mt-0.5">
+                                <EntityRefLink type="offer" id={oc.offer_id} />
+                              </div>
+                            ) : null}
                           </td>
                           <td className="px-4 py-2.5 font-mono text-slate-300">
                             {oc.provider_key}
@@ -1507,7 +1573,14 @@ export function UsersPage() {
                               (referred?.id ?? refItem.referred_user_id).slice(0, 10);
                           return (
                             <tr key={refItem.id}>
-                              <td className="px-4 py-2.5 text-slate-200">{label}</td>
+                              <td className="px-4 py-2.5 text-slate-200">
+                                <EntityRefLink
+                                  type="user"
+                                  id={referred?.id ?? refItem.referred_user_id}
+                                  label={label}
+                                  hideTypePrefix
+                                />
+                              </td>
                               <td className="px-4 py-2.5 font-mono text-slate-300">
                                 {referred?.telegram_id ?? '—'}
                               </td>

@@ -21,19 +21,29 @@ import { CopyButton } from '../components/ui/CopyButton';
 import { Pagination } from '../components/ui/Pagination';
 import { Modal } from '../components/ui/Modal';
 import { TableSkeleton } from '../components/ui/Skeletons';
+import { EntityRefLink } from '../components/ui/EntityRefLink';
+import { useUrlState } from '../hooks/useUrlState';
 import type { WithdrawalRecord } from '../types/admin';
 
 type StatusFilter = 'pending' | 'processing' | 'completed' | 'rejected' | 'all';
+const VALID_STATUS_FILTERS: StatusFilter[] = ['pending', 'processing', 'completed', 'rejected', 'all'];
 
 export function WithdrawalsPage() {
   const { admin, refreshAdminData } = useAuth();
   const { pushToast } = useToast();
+  const { status: urlStatus, q: urlQuery, id: urlId, setParams, clearId } = useUrlState();
 
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('pending');
+  const initialStatus: StatusFilter = VALID_STATUS_FILTERS.includes(urlStatus as StatusFilter)
+    ? (urlStatus as StatusFilter)
+    : urlId
+      ? 'all'
+      : 'pending';
+
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(initialStatus);
   const [methodFilter, setMethodFilter] = useState<string>('all');
   const [highRiskOnly, setHighRiskOnly] = useState(false);
-  const [searchInput, setSearchInput] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchInput, setSearchInput] = useState(urlQuery || '');
+  const [searchQuery, setSearchQuery] = useState(urlQuery || '');
   const [page, setPage] = useState(1);
   const limit = 20;
   const [withdrawals, setWithdrawals] = useState<WithdrawalRecord[]>([]);
@@ -54,28 +64,45 @@ export function WithdrawalsPage() {
   const permitted = hasPermission(admin?.role, 'manage_withdrawals');
 
   useEffect(() => {
+    if (urlStatus && VALID_STATUS_FILTERS.includes(urlStatus as StatusFilter) && urlStatus !== statusFilter) {
+      setStatusFilter(urlStatus as StatusFilter);
+      setPage(1);
+    }
+  }, [urlStatus, statusFilter]);
+
+  useEffect(() => {
+    if (urlQuery !== searchQuery) {
+      setSearchInput(urlQuery);
+      setSearchQuery(urlQuery);
+      setPage(1);
+    }
+  }, [urlQuery, searchQuery]);
+
+  useEffect(() => {
     const timer = window.setTimeout(() => {
       const next = searchInput.trim();
       setSearchQuery((prev) => {
         if (prev === next) return prev;
         setPage(1);
+        setParams({ q: next || null });
         return next;
       });
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [searchInput]);
+  }, [searchInput, setParams]);
 
   const fetchWithdrawals = useCallback(async () => {
     if (!permitted) return;
     setLoading(true);
     setError(null);
     try {
+      const effectiveSearch = searchQuery || urlId || undefined;
       const res = await adminApi.getWithdrawals({
         status: statusFilter,
         page,
         limit,
         method: methodFilter === 'all' ? undefined : methodFilter,
-        search: searchQuery || undefined,
+        search: effectiveSearch,
       });
       setWithdrawals(res.withdrawals ?? []);
       setTotal(res.total ?? 0);
@@ -84,7 +111,7 @@ export function WithdrawalsPage() {
     } finally {
       setLoading(false);
     }
-  }, [permitted, statusFilter, methodFilter, searchQuery, page]);
+  }, [permitted, statusFilter, methodFilter, searchQuery, urlId, page]);
 
   useEffect(() => {
     void fetchWithdrawals();
@@ -267,6 +294,7 @@ export function WithdrawalsPage() {
                 onClick={() => {
                   setStatusFilter(tab.value);
                   setPage(1);
+                  setParams({ status: tab.value });
                 }}
                 className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                   statusFilter === tab.value
@@ -340,7 +368,7 @@ export function WithdrawalsPage() {
           <span>High Risk Only (risk_score &gt;= 60)</span>
         </label>
 
-        {(methodFilter !== 'all' || searchQuery || highRiskOnly) ? (
+        {(methodFilter !== 'all' || searchQuery || highRiskOnly || urlId) ? (
           <button
             type="button"
             onClick={() => {
@@ -349,6 +377,7 @@ export function WithdrawalsPage() {
               setSearchInput('');
               setSearchQuery('');
               setPage(1);
+              setParams({ q: null, id: null });
             }}
             className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-700 px-3 text-xs text-slate-300 hover:bg-slate-800"
           >
@@ -357,6 +386,28 @@ export function WithdrawalsPage() {
           </button>
         ) : null}
       </div>
+
+      {urlId ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-4 py-2 text-xs text-blue-200">
+          <div className="flex items-center gap-2">
+            <span>Filtered by deep-linked withdrawal:</span>
+            <code className="rounded bg-[#060913] px-1.5 py-0.5 font-mono text-[11px] text-sky-300">
+              {urlId}
+            </code>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              clearId();
+              setPage(1);
+            }}
+            className="inline-flex items-center gap-1 rounded border border-blue-400/40 px-2 py-0.5 text-[11px] font-medium hover:bg-blue-500/20"
+          >
+            <X className="h-3 w-3" />
+            <span>Clear</span>
+          </button>
+        </div>
+      ) : null}
 
       {error ? (
         <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">
@@ -400,27 +451,41 @@ export function WithdrawalsPage() {
                   const riskReasons = w.risk_reasons ?? [];
                   const isHighRisk = (w.risk_score ?? 0) >= 60 && !w.fraud_whitelisted;
                   const isCriticalRisk = (w.risk_score ?? 0) >= 80 && !w.fraud_whitelisted;
+                  const isHighlighted = Boolean(urlId && w.id === urlId);
                   return (
                     <tr
                       key={w.id}
                       className={`hover:bg-slate-800/30 ${
-                        isCriticalRisk
-                          ? 'border-l-2 border-l-red-500 bg-red-500/5'
-                          : isHighRisk
-                            ? 'border-l-2 border-l-amber-500 bg-amber-500/5'
-                            : ''
+                        isHighlighted
+                          ? 'border-l-2 border-l-blue-400 bg-blue-500/10'
+                          : isCriticalRisk
+                            ? 'border-l-2 border-l-red-500 bg-red-500/5'
+                            : isHighRisk
+                              ? 'border-l-2 border-l-amber-500 bg-amber-500/5'
+                              : ''
                       }`}
                     >
                       <td className="px-5 py-3.5">
-                        <p className="font-medium text-slate-100">
-                          {username ? `@${username}` : firstName || 'User'}
-                        </p>
-                        <p className="font-mono text-xs text-slate-500">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <EntityRefLink
+                            type="user"
+                            id={w.user_id}
+                            label={username ? `@${username}` : firstName || 'User'}
+                          />
+                        </div>
+                        <p className="mt-0.5 font-mono text-[11px] text-slate-500">
                           TG: {tgId ?? '—'}
                           {userBalance !== undefined && userBalance !== null
                             ? ` · Bal: ${formatUsd(userBalance)}`
                             : ''}
                         </p>
+                        <div className="mt-1">
+                          <EntityRefLink
+                            type="withdrawal"
+                            id={w.id}
+                            hideTypePrefix
+                          />
+                        </div>
                       </td>
                       <td className="px-5 py-3.5 font-mono text-xs font-medium text-slate-200 whitespace-nowrap">
                         {w.method}
@@ -441,9 +506,15 @@ export function WithdrawalsPage() {
                           ) : null}
                         </div>
                         {w.tx_hash ? (
-                          <p className="mt-1 font-mono text-[11px] text-emerald-400">
-                            TX: {truncateMiddle(w.tx_hash, 8, 6)}
-                          </p>
+                          <div className="mt-1 flex items-center gap-1.5">
+                            <span className="font-mono text-[11px] text-emerald-400">
+                              TX: {truncateMiddle(w.tx_hash, 8, 6)}
+                            </span>
+                            <CopyButton
+                              value={w.tx_hash}
+                              label={`Copy tx hash ${w.tx_hash}`}
+                            />
+                          </div>
                         ) : null}
                       </td>
                       <td className="px-5 py-3.5 text-right font-mono font-semibold tabular-nums text-slate-100">

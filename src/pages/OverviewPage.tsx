@@ -268,7 +268,7 @@ export function OverviewPage() {
     {
       label: 'Pending Proofs',
       count: stats?.pendingSubmissions ?? 0,
-      to: '/tasks',
+      to: '/tasks?tab=submissions',
       linkLabel: 'View queue',
       dotColor: 'bg-sky-400',
       countColor: (stats?.pendingSubmissions ?? 0) > 0 ? 'text-sky-300' : 'text-slate-300',
@@ -276,7 +276,7 @@ export function OverviewPage() {
     {
       label: 'Open Offer Disputes',
       count: openDisputesCount,
-      to: '/offers',
+      to: '/offers?tab=disputes',
       linkLabel: 'View disputes',
       dotColor: 'bg-rose-400',
       countColor: openDisputesCount > 0 ? 'text-rose-300' : 'text-slate-300',
@@ -286,7 +286,7 @@ export function OverviewPage() {
           {
             label: 'Open Support Messages',
             count: openSupportCount,
-            to: '/support',
+            to: '/support?tab=inbox',
             linkLabel: 'View inbox',
             dotColor: 'bg-indigo-400',
             countColor: openSupportCount > 0 ? 'text-indigo-300' : 'text-slate-300',
@@ -294,6 +294,8 @@ export function OverviewPage() {
         ]
       : []),
   ];
+
+  const activeQueues = actionItems.filter((item) => item.count > 0);
 
   const totalPayout = offerAnalytics?.totalProviderPayout ?? 0;
   const userShareRatio =
@@ -390,6 +392,35 @@ export function OverviewPage() {
           ) : null}
         </div>
       </div>
+
+      {/* Compact Action Queue Summary Row */}
+      {activeQueues.length > 0 ? (
+        <section
+          aria-label="Action Queue Summary"
+          className="fintech-card flex flex-wrap items-center gap-2 rounded-xl border-amber-500/20 bg-amber-500/[0.04] px-4 py-2.5"
+        >
+          <span className="inline-flex items-center gap-1.5 pr-1 text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+            <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Action Queue</span>
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {activeQueues.map((q) => (
+              <Link
+                key={q.to}
+                to={q.to}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-700/80 bg-[#060913] px-3 py-1 text-xs font-medium text-slate-200 transition-colors hover:border-blue-500/50 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+              >
+                <span className={`h-2 w-2 rounded-full ${q.dotColor}`} aria-hidden="true" />
+                <span>{q.label}</span>
+                <span className={`font-mono font-bold tabular-nums ${q.countColor}`}>
+                  {formatNumber(q.count)}
+                </span>
+                <ArrowRight className="h-3 w-3 text-slate-500" aria-hidden="true" />
+              </Link>
+            ))}
+          </div>
+        </section>
+      ) : null}
 
       {/* Primary Financial KPI Row */}
       <section

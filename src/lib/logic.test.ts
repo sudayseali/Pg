@@ -1185,3 +1185,72 @@ test('validateAdminSessionPolicy enforces integer bounds and optional role overr
     false,
   );
 });
+
+import { detectQuickJumpSuggestions, getEntityHref } from './entityLinks';
+
+test('getEntityHref resolves all 13 entity types, aliases, and enforces RBAC', () => {
+  assert.equal(getEntityHref('user', 'u-1', undefined, 'super_admin'), '/users?id=u-1');
+  assert.equal(getEntityHref('app_users', 'u-1', undefined, 'super_admin'), '/users?id=u-1');
+  assert.equal(getEntityHref('withdrawal', 'w-1', undefined, 'finance'), '/withdrawals?id=w-1');
+  assert.equal(getEntityHref('transaction', 'tx-1', undefined, 'finance_admin'), '/transactions?q=tx-1');
+  assert.equal(getEntityHref('task', 't-1', undefined, 'moderator'), '/tasks?tab=tasks&id=t-1');
+  assert.equal(getEntityHref('task_submission', 's-1', undefined, 'moderator'), '/tasks?tab=submissions&id=s-1');
+  assert.equal(getEntityHref('offer', 'o-1', undefined, 'admin'), '/offers?tab=catalog&id=o-1');
+  assert.equal(getEntityHref('offer_dispute', 'd-1', undefined, 'admin'), '/offers?tab=disputes&id=d-1');
+  assert.equal(getEntityHref('advertiser', 'a-1', undefined, 'admin'), '/advertisers?tab=advertisers&id=a-1');
+  assert.equal(getEntityHref('campaign', 'c-1', undefined, 'admin'), '/advertisers?tab=campaigns&id=c-1');
+  assert.equal(getEntityHref('deposit', 'dep-1', undefined, 'finance'), '/advertisers?tab=deposits&id=dep-1');
+  assert.equal(getEntityHref('invoice', 'inv-1', undefined, 'finance'), '/advertisers?tab=deposits&id=inv-1');
+  assert.equal(getEntityHref('support_message', 'm-1', undefined, 'support'), '/support?tab=inbox&id=m-1');
+  assert.equal(getEntityHref('setting', 'payouts', undefined, 'super_admin'), '/settings?section=payouts');
+  assert.equal(getEntityHref('admin', 'adm-1', undefined, 'super_admin'), '/admins?id=adm-1');
+
+  // Extra query parameters are preserved
+  assert.equal(
+    getEntityHref('user', 'u-1', { tab: 'activity' }, 'super_admin'),
+    '/users?id=u-1&tab=activity',
+  );
+
+  // Unknown or blank ID returns null
+  assert.equal(getEntityHref('unknown', 'x-1', undefined, 'super_admin'), null);
+  assert.equal(getEntityHref('user', '   ', undefined, 'super_admin'), null);
+
+  // RBAC denials return null
+  assert.equal(getEntityHref('admin', 'adm-1', undefined, 'admin'), null);
+  assert.equal(getEntityHref('withdrawal', 'w-1', undefined, 'moderator'), null);
+  assert.equal(getEntityHref('transaction', 'tx-1', undefined, 'support'), null);
+  assert.equal(getEntityHref('support_message', 'm-1', undefined, 'finance'), null);
+  assert.equal(getEntityHref('advertiser', 'a-1', undefined, 'support'), null);
+});
+
+test('detectQuickJumpSuggestions classifies SUP refs, TG IDs, usernames, hashes, and UUIDs with RBAC filtering', () => {
+  const sup = detectQuickJumpSuggestions('SUP-2026-0042', 'support');
+  assert.equal(sup.length, 1);
+  assert.equal(sup[0].href, '/support?tab=inbox&q=SUP-2026-0042');
+  assert.equal(detectQuickJumpSuggestions('SUP-2026-0042', 'finance').length, 0);
+
+  const tg = detectQuickJumpSuggestions('123456789', 'super_admin');
+  assert.ok(tg.some((s) => s.href === '/users?q=123456789'));
+  assert.ok(tg.some((s) => s.href === '/withdrawals?q=123456789'));
+
+  const handle = detectQuickJumpSuggestions('@payvora_user', 'admin');
+  assert.ok(handle.some((s) => s.href === '/users?q=%40payvora_user'));
+  assert.equal(detectQuickJumpSuggestions('@payvora_user', 'support').length, 0);
+
+  const wallet = detectQuickJumpSuggestions('T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb', 'finance');
+  assert.ok(wallet.some((s) => s.href.startsWith('/withdrawals?q=')));
+  assert.ok(wallet.some((s) => s.href.startsWith('/transactions?q=')));
+
+  const uuid = '550e8400-e29b-41d4-a716-446655440000';
+  const uuidAdmin = detectQuickJumpSuggestions(uuid, 'super_admin');
+  assert.ok(uuidAdmin.some((s) => s.href === `/users?id=${uuid}`));
+  assert.ok(uuidAdmin.some((s) => s.href === `/tasks?tab=tasks&id=${uuid}`));
+  assert.ok(uuidAdmin.some((s) => s.href === `/withdrawals?id=${uuid}`));
+  assert.ok(uuidAdmin.some((s) => s.href === `/advertisers?tab=advertisers&id=${uuid}`));
+  assert.ok(uuidAdmin.some((s) => s.href === `/audit-logs?q=${uuid}`));
+
+  const uuidSupport = detectQuickJumpSuggestions(uuid, 'support');
+  assert.equal(uuidSupport.some((s) => s.href.startsWith('/withdrawals')), false);
+  assert.equal(uuidSupport.some((s) => s.href.startsWith('/advertisers')), false);
+});
+

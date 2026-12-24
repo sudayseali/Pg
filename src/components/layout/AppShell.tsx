@@ -1,40 +1,56 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import {
   ArrowLeftRight,
   ArrowUpRight,
   Bell,
+  Briefcase,
   CheckSquare,
   ChevronDown,
   FileText,
   Home,
+  Inbox,
   KeyRound,
   Layers,
   LayoutDashboard,
   LogOut,
   Megaphone,
   Menu,
-  MessageSquare,
+  MessageSquareWarning,
+  Radio,
   RefreshCw,
   Search,
   Settings,
+  Share2,
   Shield,
   UserCog,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { canAccessRoute, ROLE_LABELS } from '../../lib/rbac';
+import {
+  canAccessRoute,
+  getVisibleAdvertiserTabs,
+  ROLE_LABELS,
+  type AdvertiserTabId,
+} from '../../lib/rbac';
 import { formatNumber } from '../../lib/formatters';
 import { BrandMark } from '../ui/BrandMark';
 import { Modal } from '../ui/Modal';
 import { MfaEnrollmentCard } from '../auth/MfaEnrollmentCard';
+import { QuickJumpPalette, type QuickJumpRouteItem } from './QuickJumpPalette';
 
 interface NavItem {
-  path: string;
+  to: string;
+  pathname: string;
+  matchTab?: string;
+  isDefaultTab?: boolean;
+  advertiserTab?: AdvertiserTabId;
   label: string;
   icon: typeof LayoutDashboard;
   badge?: number;
+  keywords?: string;
 }
 
 interface NavGroup {
@@ -52,80 +68,252 @@ function getInitials(nameOrEmail: string): string {
   return clean.slice(0, 2).toUpperCase();
 }
 
+function isNavItemActive(item: NavItem, currentPathname: string, currentTab: string): boolean {
+  if (item.pathname === '/') {
+    return currentPathname === '/';
+  }
+  if (currentPathname !== item.pathname) {
+    return false;
+  }
+  if (!item.matchTab) {
+    return true;
+  }
+  if (currentTab) {
+    return currentTab === item.matchTab;
+  }
+  return Boolean(item.isDefaultTab);
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { admin, stats, openDisputesCount, openSupportCount, signOut, refreshAdminData } =
     useAuth();
   const location = useLocation();
-  const navigate = useNavigate();
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [searchText, setSearchText] = useState('');
-  const [searchFocused, setSearchFocused] = useState(false);
+  const [quickJumpOpen, setQuickJumpOpen] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [mfaModalOpen, setMfaModalOpen] = useState(false);
 
   const alertsRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
-  const searchRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     function handleOutside(e: MouseEvent) {
       const target = e.target as Node;
       if (alertsRef.current && !alertsRef.current.contains(target)) setAlertsOpen(false);
       if (profileRef.current && !profileRef.current.contains(target)) setProfileMenuOpen(false);
-      if (searchRef.current && !searchRef.current.contains(target)) setSearchFocused(false);
     }
     document.addEventListener('mousedown', handleOutside);
     return () => document.removeEventListener('mousedown', handleOutside);
   }, []);
 
+  // Global Quick-Jump keyboard shortcut: Cmd/Ctrl + K or "/"
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setQuickJumpOpen((prev) => !prev);
+      } else if (e.key === '/' && !isEditable && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        setQuickJumpOpen(true);
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  const currentTab = useMemo(() => {
+    const params = new URLSearchParams(location.search);
+    return params.get('tab') ?? '';
+  }, [location.search]);
+
+  const visibleAdvertiserTabs = useMemo(
+    () => new Set(getVisibleAdvertiserTabs(admin?.role)),
+    [admin?.role],
+  );
+
   const navGroups: NavGroup[] = [
     {
-      heading: 'WORKSPACE',
+      heading: 'QUEUES',
       items: [
-        { path: '/', label: 'Overview', icon: LayoutDashboard },
         {
-          path: '/withdrawals',
+          to: '/',
+          pathname: '/',
+          label: 'Overview',
+          icon: LayoutDashboard,
+          keywords: 'dashboard home summary metrics kpi',
+        },
+        {
+          to: '/withdrawals',
+          pathname: '/withdrawals',
           label: 'Withdrawals',
           icon: ArrowUpRight,
           badge: stats?.pendingWithdrawals ?? 0,
+          keywords: 'payouts usdt trx approve reject queue',
         },
         {
-          path: '/transactions',
-          label: 'Transactions',
-          icon: ArrowLeftRight,
-        },
-        {
-          path: '/tasks',
-          label: 'Tasks & Proofs',
+          to: '/tasks?tab=submissions',
+          pathname: '/tasks',
+          matchTab: 'submissions',
+          label: 'Task Proofs',
           icon: CheckSquare,
           badge: stats?.pendingSubmissions ?? 0,
+          keywords: 'submissions proofs review approve reject',
         },
         {
-          path: '/offers',
-          label: 'Offers Marketplace',
-          icon: Layers,
+          to: '/offers?tab=disputes',
+          pathname: '/offers',
+          matchTab: 'disputes',
+          label: 'Offer Disputes',
+          icon: MessageSquareWarning,
           badge: openDisputesCount,
+          keywords: 'offerwall disputes appeals',
         },
-        { path: '/advertisers', label: 'Advertisers', icon: Megaphone },
-        { path: '/users', label: 'Users & Wallets', icon: Users },
         {
-          path: '/support',
-          label: 'Support Messages',
-          icon: MessageSquare,
+          to: '/support?tab=inbox',
+          pathname: '/support',
+          matchTab: 'inbox',
+          isDefaultTab: true,
+          label: 'Support Inbox',
+          icon: Inbox,
           badge: openSupportCount,
+          keywords: 'tickets messages support helpdesk',
         },
       ],
     },
     {
-      heading: 'CONTROL CENTER',
+      heading: 'FINANCE',
       items: [
-        { path: '/security', label: 'Anti-Fraud & VPN', icon: Shield },
-        { path: '/settings', label: 'Settings', icon: Settings },
-        { path: '/audit-logs', label: 'Audit Logs', icon: FileText },
-        { path: '/admins', label: 'Admin Team', icon: UserCog },
+        {
+          to: '/transactions',
+          pathname: '/transactions',
+          label: 'Transactions',
+          icon: ArrowLeftRight,
+          keywords: 'ledger history credits debits wallet',
+        },
+        {
+          to: '/advertisers?tab=deposits',
+          pathname: '/advertisers',
+          matchTab: 'deposits',
+          advertiserTab: 'deposits',
+          label: 'Advertiser Deposits',
+          icon: Wallet,
+          keywords: 'invoices reconciliation nowpayments faucetpay',
+        },
+        {
+          to: '/advertisers?tab=referrals',
+          pathname: '/advertisers',
+          matchTab: 'referrals',
+          advertiserTab: 'referrals',
+          label: 'Referrals',
+          icon: Share2,
+          keywords: 'affiliate commissions advertiser referrals',
+        },
+      ],
+    },
+    {
+      heading: 'MARKETPLACE',
+      items: [
+        {
+          to: '/tasks?tab=tasks',
+          pathname: '/tasks',
+          matchTab: 'tasks',
+          isDefaultTab: true,
+          label: 'Tasks',
+          icon: CheckSquare,
+          keywords: 'micro tasks cpa telegram postback',
+        },
+        {
+          to: '/offers?tab=catalog',
+          pathname: '/offers',
+          matchTab: 'catalog',
+          isDefaultTab: true,
+          label: 'Offers',
+          icon: Layers,
+          keywords: 'offerwall catalog providers conversions',
+        },
+        {
+          to: '/advertisers?tab=advertisers',
+          pathname: '/advertisers',
+          matchTab: 'advertisers',
+          isDefaultTab: true,
+          advertiserTab: 'advertisers',
+          label: 'Advertisers',
+          icon: Megaphone,
+          keywords: 'brands sponsors balances',
+        },
+        {
+          to: '/advertisers?tab=campaigns',
+          pathname: '/advertisers',
+          matchTab: 'campaigns',
+          advertiserTab: 'campaigns',
+          label: 'Campaigns',
+          icon: Briefcase,
+          keywords: 'escrow ads campaigns',
+        },
+      ],
+    },
+    {
+      heading: 'TRUST & SAFETY',
+      items: [
+        {
+          to: '/users',
+          pathname: '/users',
+          label: 'Users & Wallets',
+          icon: Users,
+          keywords: 'workers accounts balances bans telegram',
+        },
+        {
+          to: '/security',
+          pathname: '/security',
+          label: 'Anti-Fraud & Risk',
+          icon: Shield,
+          keywords: 'vpn proxy risk queue fraud radar automation',
+        },
+        {
+          to: '/audit-logs',
+          pathname: '/audit-logs',
+          label: 'Audit Logs',
+          icon: FileText,
+          keywords: 'traceability history admin actions',
+        },
+      ],
+    },
+    {
+      heading: 'SYSTEM',
+      items: [
+        {
+          to: '/support?tab=broadcast',
+          pathname: '/support',
+          matchTab: 'broadcast',
+          label: 'Broadcasts',
+          icon: Radio,
+          keywords: 'announcements telegram broadcast',
+        },
+        {
+          to: '/settings',
+          pathname: '/settings',
+          label: 'Settings',
+          icon: Settings,
+          keywords: 'config payouts maintenance session timeout 2fa mfa',
+        },
+        {
+          to: '/admins',
+          pathname: '/admins',
+          label: 'Admin Team',
+          icon: UserCog,
+          keywords: 'roles permissions team rbac',
+        },
       ],
     },
   ];
@@ -133,21 +321,38 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const visibleGroups = navGroups
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => canAccessRoute(admin?.role, item.path)),
+      items: group.items.filter((item) => {
+        if (!canAccessRoute(admin?.role, item.pathname)) return false;
+        if (item.advertiserTab && !visibleAdvertiserTabs.has(item.advertiserTab)) return false;
+        return true;
+      }),
     }))
     .filter((group) => group.items.length > 0);
 
-  const allVisibleItems = visibleGroups.flatMap((g) => g.items);
-  const currentTitle =
-    allVisibleItems.find((item) => item.path === location.pathname)?.label ?? 'Console';
+  const allVisibleItems = visibleGroups.flatMap((g) =>
+    g.items.map((item) => ({ ...item, groupHeading: g.heading })),
+  );
 
-  const trimmedQuery = searchText.trim();
-  const matchingRoutes = trimmedQuery
-    ? allVisibleItems.filter((item) =>
-        item.label.toLowerCase().includes(trimmedQuery.toLowerCase()),
-      )
-    : [];
-  const canSearchUsers = canAccessRoute(admin?.role, '/users');
+  const activeNavItem = allVisibleItems.find((item) =>
+    isNavItemActive(item, location.pathname, currentTab),
+  );
+  const currentTitle =
+    activeNavItem?.label ??
+    allVisibleItems.find((item) => item.pathname === location.pathname)?.label ??
+    'Console';
+
+  const quickJumpRoutes: QuickJumpRouteItem[] = useMemo(
+    () =>
+      allVisibleItems.map((item) => ({
+        to: item.to,
+        label: item.label,
+        group: item.groupHeading,
+        icon: item.icon,
+        keywords: item.keywords,
+      })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [admin?.role, stats?.pendingWithdrawals, stats?.pendingSubmissions, openDisputesCount, openSupportCount],
+  );
 
   const canViewWithdrawals = canAccessRoute(admin?.role, '/withdrawals');
   const canViewTasks = canAccessRoute(admin?.role, '/tasks');
@@ -173,36 +378,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   }
 
-  function handleSearchSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!trimmedQuery) return;
-    if (matchingRoutes.length > 0 && matchingRoutes[0].label.toLowerCase() === trimmedQuery.toLowerCase()) {
-      navigate(matchingRoutes[0].path);
-      setSearchText('');
-      setSearchFocused(false);
-      return;
-    }
-    if (canSearchUsers) {
-      navigate(`/users?q=${encodeURIComponent(trimmedQuery)}`);
-      setSearchFocused(false);
-    } else if (matchingRoutes.length > 0) {
-      navigate(matchingRoutes[0].path);
-      setSearchText('');
-      setSearchFocused(false);
-    }
-  }
-
   const displayName = admin?.fullName || admin?.full_name || admin?.email || 'Administrator';
   const roleLabel = admin?.role ? ROLE_LABELS[admin.role] : 'Unknown Role';
   const initials = getInitials(displayName);
 
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between border-r border-slate-800/75 bg-[#070C1B]">
-      <div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="flex h-16 items-center justify-between border-b border-slate-800/75 px-5">
           <Link to="/" onClick={() => setMobileOpen(false)} className="flex items-center gap-3">
             <BrandMark size="sm" />
-            <span className="text-base font-bold tracking-[0.06em] text-slate-50 uppercase whitespace-nowrap">
+            <span className="text-base font-bold uppercase tracking-[0.06em] text-slate-50 whitespace-nowrap">
               PAYVORA
             </span>
           </Link>
@@ -216,53 +402,44 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
 
-        <nav aria-label="Primary Sidebar" className="space-y-6 p-3.5">
+        <nav aria-label="Primary Sidebar" className="space-y-5 p-3">
           {visibleGroups.map((group) => (
             <div key={group.heading}>
-              <p className="mb-2 px-3 text-[11px] font-semibold tracking-wider text-slate-500">
+              <p className="mb-1.5 px-3 text-[10px] font-semibold tracking-wider text-slate-500">
                 {group.heading}
               </p>
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 {group.items.map((item) => {
                   const Icon = item.icon;
+                  const active = isNavItemActive(item, location.pathname, currentTab);
                   return (
-                    <NavLink
-                      key={item.path}
-                      to={item.path}
-                      end={item.path === '/'}
+                    <Link
+                      key={item.to}
+                      to={item.to}
                       onClick={() => setMobileOpen(false)}
-                      className={({ isActive }) =>
-                        `flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-[13px] font-medium transition-all whitespace-nowrap ${
-                          isActive
-                            ? 'bg-gradient-to-r from-blue-600 to-blue-500 text-white shadow-[0_6px_18px_-4px_rgba(37,99,235,0.55),inset_0_1px_0_rgba(255,255,255,0.22)]'
-                            : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-100'
-                        }`
-                      }
+                      aria-current={active ? 'page' : undefined}
+                      className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[13px] font-medium transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                        active
+                          ? 'bg-gradient-to-r from-blue-600 to-blue-500 text-white shadow-[0_6px_18px_-4px_rgba(37,99,235,0.55),inset_0_1px_0_rgba(255,255,255,0.22)]'
+                          : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-100'
+                      }`}
                     >
-                      {({ isActive }) => (
-                        <>
-                          <span className="flex min-w-0 items-center gap-3">
-                            <Icon
-                              className={`h-4 w-4 shrink-0 ${
-                                isActive ? 'text-white' : 'text-slate-400'
-                              }`}
-                            />
-                            <span className="truncate">{item.label}</span>
-                          </span>
-                          {typeof item.badge === 'number' && item.badge > 0 ? (
-                            <span
-                              className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${
-                                isActive
-                                  ? 'bg-white/20 text-white'
-                                  : 'bg-amber-500/90 text-slate-950'
-                              }`}
-                            >
-                              {item.badge}
-                            </span>
-                          ) : null}
-                        </>
-                      )}
-                    </NavLink>
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <Icon
+                          className={`h-4 w-4 shrink-0 ${active ? 'text-white' : 'text-slate-400'}`}
+                        />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {typeof item.badge === 'number' && item.badge > 0 ? (
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
+                            active ? 'bg-white/20 text-white' : 'bg-amber-500/90 text-slate-950'
+                          }`}
+                        >
+                          {item.badge}
+                        </span>
+                      ) : null}
+                    </Link>
                   );
                 })}
               </div>
@@ -343,61 +520,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </nav>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
-            {/* Quick Search / Jump */}
-            <div ref={searchRef} className="relative hidden md:block">
-              <form onSubmit={handleSearchSubmit}>
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="search"
-                  aria-label="Search users or console pages"
-                  value={searchText}
-                  onFocus={() => setSearchFocused(true)}
-                  onChange={(e) => {
-                    setSearchText(e.target.value);
-                    setSearchFocused(true);
-                  }}
-                  placeholder="Search pages or users..."
-                  className="h-9 w-56 rounded-full border border-slate-800 bg-[#0B1224] pl-9 pr-3.5 text-xs text-slate-100 placeholder:text-slate-500 transition-all focus:w-72 focus:border-blue-500 focus:outline-none"
-                />
-              </form>
-
-              {searchFocused && trimmedQuery ? (
-                <div className="absolute right-0 mt-2 w-72 overflow-hidden rounded-xl border border-slate-800 bg-[#0A1124] p-1.5 shadow-2xl">
-                  {matchingRoutes.map((route) => {
-                    const Icon = route.icon;
-                    return (
-                      <button
-                        key={route.path}
-                        type="button"
-                        onClick={() => {
-                          navigate(route.path);
-                          setSearchText('');
-                          setSearchFocused(false);
-                        }}
-                        className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800/70"
-                      >
-                        <Icon className="h-3.5 w-3.5 text-blue-400" />
-                        <span>Go to {route.label}</span>
-                      </button>
-                    );
-                  })}
-                  {canSearchUsers ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigate(`/users?q=${encodeURIComponent(trimmedQuery)}`);
-                        setSearchFocused(false);
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs text-blue-300 hover:bg-blue-600/15"
-                    >
-                      <Users className="h-3.5 w-3.5" />
-                      <span className="truncate">Search users matching &ldquo;{trimmedQuery}&rdquo;</span>
-                    </button>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            {/* Quick-Jump Trigger */}
+            <button
+              type="button"
+              onClick={() => setQuickJumpOpen(true)}
+              aria-label="Open Quick-Jump palette"
+              className="inline-flex h-9 items-center gap-2.5 rounded-full border border-slate-800 bg-[#0B1224] px-3 text-xs text-slate-400 transition-colors hover:border-slate-700 hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 md:w-64 md:justify-between"
+            >
+              <span className="flex items-center gap-2 truncate">
+                <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                <span className="hidden truncate md:inline">Quick jump or paste ID...</span>
+              </span>
+              <kbd className="hidden rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-400 md:inline">
+                ⌘K
+              </kbd>
+            </button>
 
             {/* Live Queue Alerts Popover */}
             <div ref={alertsRef} className="relative">
@@ -435,7 +573,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       ) : null}
                       {canViewTasks ? (
                         <Link
-                          to="/tasks"
+                          to="/tasks?tab=submissions"
                           onClick={() => setAlertsOpen(false)}
                           className="flex items-center justify-between py-2 text-slate-300 hover:text-white"
                         >
@@ -447,7 +585,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       ) : null}
                       {canViewOffers ? (
                         <Link
-                          to="/offers"
+                          to="/offers?tab=disputes"
                           onClick={() => setAlertsOpen(false)}
                           className="flex items-center justify-between py-2 text-slate-300 hover:text-white"
                         >
@@ -459,7 +597,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       ) : null}
                       {canViewSupport ? (
                         <Link
-                          to="/support"
+                          to="/support?tab=inbox"
                           onClick={() => setAlertsOpen(false)}
                           className="flex items-center justify-between py-2 text-slate-300 hover:text-white"
                         >
@@ -484,10 +622,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               type="button"
               disabled={refreshing}
               onClick={() => void handleRefresh()}
-              className="inline-flex h-9 items-center gap-2 rounded-xl border border-blue-400/25 bg-gradient-to-b from-blue-500 to-blue-600 px-3.5 text-xs font-semibold text-white shadow-[0_4px_14px_rgba(37,99,235,0.35),inset_0_1px_0_rgba(255,255,255,0.2)] transition-all hover:from-blue-400 hover:to-blue-600 disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="inline-flex h-9 shrink-0 items-center gap-2 rounded-xl border border-blue-400/25 bg-gradient-to-b from-blue-500 to-blue-600 px-3 text-xs font-semibold text-white shadow-[0_4px_14px_rgba(37,99,235,0.35),inset_0_1px_0_rgba(255,255,255,0.2)] transition-all hover:from-blue-400 hover:to-blue-600 disabled:opacity-50 whitespace-nowrap sm:px-3.5"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-              <span>Sync Metrics</span>
+              <span className="hidden sm:inline">Sync Metrics</span>
             </button>
 
             {/* Admin Profile Dropdown */}
@@ -542,6 +680,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
       </div>
+
+      <QuickJumpPalette
+        open={quickJumpOpen}
+        onClose={() => setQuickJumpOpen(false)}
+        routes={quickJumpRoutes}
+      />
 
       <Modal
         open={mfaModalOpen}

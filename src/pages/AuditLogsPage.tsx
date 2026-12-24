@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, Download, Search, SlidersHorizontal, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { useUrlState } from '../hooks/useUrlState';
 import { adminApi } from '../lib/adminApi';
 import { hasPermission, ROLE_LABELS } from '../lib/rbac';
 import {
@@ -11,6 +12,7 @@ import {
   triggerCsvDownload,
 } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
+import { EntityRefLink } from '../components/ui/EntityRefLink';
 import { Pagination } from '../components/ui/Pagination';
 import { TableSkeleton } from '../components/ui/Skeletons';
 import type { AdminRole, AuditLogEntry } from '../types/admin';
@@ -53,6 +55,7 @@ const COMMON_AUDIT_ACTIONS = [
 export function AuditLogsPage() {
   const { admin } = useAuth();
   const { pushToast } = useToast();
+  const { q: urlQ, getParam, setParams } = useUrlState();
 
   const permitted = hasPermission(admin?.role, 'view_audit_logs');
   const [page, setPage] = useState(1);
@@ -63,18 +66,32 @@ export function AuditLogsPage() {
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [exportingServer, setExportingServer] = useState(false);
 
-  // Filters
-  const [searchInput, setSearchInput] = useState('');
-  const [activeSearch, setActiveSearch] = useState('');
-  const [filterAction, setFilterAction] = useState('');
+  // Filters (initialized from URL params)
+  const initialAction = getParam('action');
+  const initialActorId = getParam('actorId');
+  const initialActorType = getParam('actorType');
+  const initialTargetType = getParam('targetType');
+  const initialTargetId = getParam('targetId');
+
+  const [searchInput, setSearchInput] = useState(urlQ);
+  const [activeSearch, setActiveSearch] = useState(urlQ);
+  const [filterAction, setFilterAction] = useState(initialAction);
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
-  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
-  const [actorId, setActorId] = useState('');
-  const [actorType, setActorType] = useState('');
-  const [targetType, setTargetType] = useState('');
-  const [targetId, setTargetId] = useState('');
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(
+    Boolean(initialActorId || initialActorType || initialTargetType || initialTargetId),
+  );
+  const [actorId, setActorId] = useState(initialActorId);
+  const [actorType, setActorType] = useState(initialActorType);
+  const [targetType, setTargetType] = useState(initialTargetType);
+  const [targetId, setTargetId] = useState(initialTargetId);
   const [ipAddress, setIpAddress] = useState('');
+
+  useEffect(() => {
+    setSearchInput(urlQ);
+    setActiveSearch(urlQ);
+    setPage(1);
+  }, [urlQ]);
 
   const loadLogs = useCallback(async () => {
     if (!permitted) return;
@@ -133,8 +150,17 @@ export function AuditLogsPage() {
 
   function handleFilterSubmit(e: React.FormEvent) {
     e.preventDefault();
+    const trimmed = searchInput.trim();
     setPage(1);
-    setActiveSearch(searchInput.trim());
+    setActiveSearch(trimmed);
+    setParams({
+      q: trimmed || null,
+      action: filterAction.trim() || null,
+      actorId: actorId.trim() || null,
+      actorType: actorType.trim() || null,
+      targetType: targetType.trim() || null,
+      targetId: targetId.trim() || null,
+    });
   }
 
   function handleResetFilters() {
@@ -149,6 +175,27 @@ export function AuditLogsPage() {
     setTargetId('');
     setIpAddress('');
     setPage(1);
+    setParams({
+      q: null,
+      action: null,
+      actorId: null,
+      actorType: null,
+      targetType: null,
+      targetId: null,
+    });
+  }
+
+  function applyQuickActionFilter(action: string) {
+    setFilterAction(action);
+    setPage(1);
+    setParams({ action });
+  }
+
+  function applyQuickTargetTypeFilter(nextTargetType: string) {
+    setTargetType(nextTargetType);
+    setShowAdvancedFilters(true);
+    setPage(1);
+    setParams({ targetType: nextTargetType });
   }
 
   async function handleExportServerReport() {
@@ -476,11 +523,26 @@ export function AuditLogsPage() {
                           </button>
                         </td>
                         <td className="px-4 py-3 font-mono text-xs font-semibold text-blue-300">
-                          {log.action}
+                          <button
+                            type="button"
+                            onClick={() => applyQuickActionFilter(log.action)}
+                            title={`Filter audit logs by action "${log.action}"`}
+                            className="rounded border border-transparent px-1.5 py-0.5 text-left transition-colors hover:border-blue-500/40 hover:bg-blue-500/10 hover:text-blue-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                          >
+                            {log.action}
+                          </button>
                         </td>
                         <td className="px-4 py-3 text-xs">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-medium text-slate-100">{actorPrimary}</span>
+                            {log.admin_id || log.actor_id ? (
+                              <EntityRefLink
+                                type={log.admin_role ? 'admin' : 'admin'}
+                                id={log.admin_id || log.actor_id}
+                                label={actorPrimary}
+                              />
+                            ) : (
+                              <span className="font-medium text-slate-100">{actorPrimary}</span>
+                            )}
                             {roleLabel ? (
                               <span className="rounded border border-slate-700/80 bg-[#060913] px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
                                 {roleLabel}
@@ -491,9 +553,28 @@ export function AuditLogsPage() {
                             <p className="mt-0.5 text-[11px] text-slate-400">{log.admin_email}</p>
                           ) : null}
                         </td>
-                        <td className="px-4 py-3 font-mono text-xs text-slate-300">
-                          {log.target_type || '—'}
-                          {log.target_id ? `:${log.target_id}` : ''}
+                        <td className="px-4 py-3 text-xs text-slate-300">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {log.target_type ? (
+                              <button
+                                type="button"
+                                onClick={() => applyQuickTargetTypeFilter(log.target_type!)}
+                                title={`Filter audit logs by target type "${log.target_type}"`}
+                                className="rounded border border-slate-700/80 bg-[#060913] px-1.5 py-0.5 font-mono text-[10px] text-slate-300 transition-colors hover:border-blue-500/40 hover:text-sky-200"
+                              >
+                                {log.target_type}
+                              </button>
+                            ) : (
+                              <span className="font-mono text-slate-500">—</span>
+                            )}
+                            {log.target_id ? (
+                              <EntityRefLink
+                                type={log.target_type || 'setting'}
+                                id={log.target_id}
+                                hideTypePrefix
+                              />
+                            ) : null}
+                          </div>
                         </td>
                         <td className="px-4 py-3 text-right font-mono text-xs tabular-nums text-slate-400">
                           {formatDateTime(log.created_at)}

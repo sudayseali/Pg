@@ -2,10 +2,12 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { UserPlus } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { useUrlState } from '../hooks/useUrlState';
 import { adminApi } from '../lib/adminApi';
 import { canModifyAdmin, hasPermission, ROLE_LABELS } from '../lib/rbac';
 import { formatDateTime, isRejectedTelegramEmail } from '../lib/formatters';
 import { AccessDenied } from '../components/ui/AccessDenied';
+import { EntityRefLink } from '../components/ui/EntityRefLink';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { Modal } from '../components/ui/Modal';
 import { TableSkeleton } from '../components/ui/Skeletons';
@@ -33,6 +35,7 @@ const ADMIN_STATUSES = ['active', 'suspended'] as const;
 export function AdminsPage() {
   const { admin } = useAuth();
   const { pushToast } = useToast();
+  const { id: urlId, setId, clearId } = useUrlState();
 
   const permitted = hasPermission(admin?.role, 'manage_admins');
   const [admins, setAdmins] = useState<AdminTeamMember[]>([]);
@@ -73,6 +76,16 @@ export function AdminsPage() {
   useEffect(() => {
     void loadAdmins();
   }, [loadAdmins]);
+
+  useEffect(() => {
+    if (!urlId || admins.length === 0) return;
+    const match = admins.find((m) => m.id === urlId);
+    if (match && target?.id !== match.id) {
+      setTarget(match);
+      setNextRole(match.role);
+      setNextStatus(match.status === 'suspended' ? 'suspended' : 'active');
+    }
+  }, [admins, target?.id, urlId]);
 
   if (!permitted) {
     return <AccessDenied role={admin?.role} required="Admin Team Management" />;
@@ -158,6 +171,7 @@ export function AdminsPage() {
         description: `${target.email} is now ${ROLE_LABELS[nextRole]} (${nextStatus}).`,
       });
       setTarget(null);
+      clearId();
       await loadAdmins();
     } catch (err) {
       pushToast({
@@ -229,7 +243,10 @@ export function AdminsPage() {
                             <span className="ml-2 text-xs text-blue-400">(You)</span>
                           ) : null}
                         </p>
-                        <p className="text-xs text-slate-400">{member.email}</p>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                          <p className="text-xs text-slate-400">{member.email}</p>
+                          <EntityRefLink type="admin" id={member.id} hideTypePrefix />
+                        </div>
                       </td>
                       <td className="px-5 py-3.5 text-xs font-medium text-slate-200">
                         {ROLE_LABELS[member.role] ?? member.role}
@@ -247,6 +264,7 @@ export function AdminsPage() {
                             setTarget(member);
                             setNextRole(member.role);
                             setNextStatus(member.status === 'suspended' ? 'suspended' : 'active');
+                            setId(member.id);
                           }}
                           className="rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
                         >
@@ -381,7 +399,10 @@ export function AdminsPage() {
         open={Boolean(target)}
         title="Modify Administrator Role"
         subtitle={target?.email}
-        onClose={() => setTarget(null)}
+        onClose={() => {
+          setTarget(null);
+          clearId();
+        }}
         busy={saving}
       >
         <div className="space-y-4">
@@ -431,7 +452,10 @@ export function AdminsPage() {
             <button
               type="button"
               disabled={saving}
-              onClick={() => setTarget(null)}
+              onClick={() => {
+                setTarget(null);
+                clearId();
+              }}
               className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
             >
               Cancel
