@@ -67,12 +67,22 @@ import type {
 } from '../types/admin';
 
 let unauthorizedHandler: (() => void) | null = null;
+let mfaRequiredHandler: (() => void) | null = null;
 
 export function registerUnauthorizedHandler(handler: () => void): () => void {
   unauthorizedHandler = handler;
   return () => {
     if (unauthorizedHandler === handler) {
       unauthorizedHandler = null;
+    }
+  };
+}
+
+export function registerMfaRequiredHandler(handler: () => void): () => void {
+  mfaRequiredHandler = handler;
+  return () => {
+    if (mfaRequiredHandler === handler) {
+      mfaRequiredHandler = null;
     }
   };
 }
@@ -159,20 +169,21 @@ export async function callAdminApi<T>(
     return initial.data;
   }
 
-  if (initial.error?.code === 'FORBIDDEN_MFA_REQUIRED') {
-    throw initial.error;
-  }
-
+  const isInitialMfaRequired = initial.error?.code === 'FORBIDDEN_MFA_REQUIRED';
   const isInitialUnauthorized =
     initial.status === 401 || initial.error?.code === 'INVALID_TOKEN';
 
-  if (!isInitialUnauthorized) {
+  if (!isInitialUnauthorized && !isInitialMfaRequired) {
     throw initial.error!;
   }
 
   const { data: refreshed, error: refreshError } = await supabase.auth.refreshSession();
   if (refreshError || !refreshed.session?.access_token) {
-    if (unauthorizedHandler) unauthorizedHandler();
+    if (isInitialMfaRequired) {
+      if (mfaRequiredHandler) mfaRequiredHandler();
+    } else if (unauthorizedHandler) {
+      unauthorizedHandler();
+    }
     throw initial.error!;
   }
 
@@ -182,6 +193,7 @@ export async function callAdminApi<T>(
   }
 
   if (retried.error?.code === 'FORBIDDEN_MFA_REQUIRED') {
+    if (mfaRequiredHandler) mfaRequiredHandler();
     throw retried.error;
   }
 

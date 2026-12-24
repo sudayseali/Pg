@@ -364,16 +364,17 @@ export function WithdrawalsPage() {
         </div>
       ) : null}
 
-      <div className="fintech-card overflow-hidden rounded-xl">
-        {loading ? (
-          <TableSkeleton rows={6} cols={8} />
-        ) : visibleWithdrawals.length === 0 ? (
-          <div className="px-6 py-12 text-center text-sm text-slate-400">
-            {highRiskOnly && withdrawals.length > 0
-              ? 'No high-risk withdrawals (risk_score >= 60) found on this page.'
-              : `No ${statusFilter === 'all' ? '' : statusFilter} withdrawal requests found.`}
-          </div>
-        ) : (
+      {!loading && error && visibleWithdrawals.length === 0 ? null : (
+        <div className="fintech-card overflow-hidden rounded-xl">
+          {loading ? (
+            <TableSkeleton rows={6} cols={8} />
+          ) : visibleWithdrawals.length === 0 ? (
+            <div className="px-6 py-12 text-center text-sm text-slate-400">
+              {highRiskOnly && withdrawals.length > 0
+                ? 'No high-risk withdrawals (risk_score >= 60) found on this page.'
+                : `No ${statusFilter === 'all' ? '' : statusFilter} withdrawal requests found.`}
+            </div>
+          ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="border-b border-slate-800/80 bg-[#060913] text-xs font-medium text-slate-400">
@@ -526,14 +527,15 @@ export function WithdrawalsPage() {
             </table>
           </div>
         )}
-        <Pagination
-          page={page}
-          limit={limit}
-          total={total}
-          onPageChange={setPage}
-          disabled={loading}
-        />
-      </div>
+          <Pagination
+            page={page}
+            limit={limit}
+            total={total}
+            onPageChange={setPage}
+            disabled={loading}
+          />
+        </div>
+      )}
 
       {/* Approve Modal */}
       <Modal

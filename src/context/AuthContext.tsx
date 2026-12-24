@@ -1,7 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
-import { adminApi, registerUnauthorizedHandler } from '../lib/adminApi';
+import {
+  adminApi,
+  registerMfaRequiredHandler,
+  registerUnauthorizedHandler,
+} from '../lib/adminApi';
 import { isRejectedTelegramEmail, StructuredApiError } from '../lib/formatters';
 import { hasPermission } from '../lib/rbac';
 import type {
@@ -70,8 +74,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [mfaChallenge, setMfaChallenge] = useState<MfaChallengeState | null>(null);
   const [verifyingMfa, setVerifyingMfa] = useState<boolean>(false);
   const lastActivityRef = useRef<number>(Date.now());
+  const adminRef = useRef<AdminProfile | null>(null);
+  const mfaRedirectInFlightRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    adminRef.current = admin;
+  }, [admin]);
 
   const clearConsoleState = useCallback(() => {
+    adminRef.current = null;
     setAdmin(null);
     setStats(null);
     setRecentTransactions([]);
@@ -89,9 +100,55 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     navigate('/login', { replace: true });
   }, [clearConsoleState, navigate]);
 
+  const handleMfaRequired = useCallback(
+    async (errorMessage?: string) => {
+      if (mfaRedirectInFlightRef.current) return;
+      mfaRedirectInFlightRef.current = true;
+      const message =
+        errorMessage ||
+        'Access Denied: Two-factor authentication (AAL2) verification is required.';
+      try {
+        const [{ data: sessionData }, { data: factorsData, error: factorsError }] =
+          await Promise.all([supabase.auth.getSession(), supabase.auth.mfa.listFactors()]);
+        const verifiedTotp = !factorsError
+          ? factorsData?.totp?.find((f) => f.status === 'verified')
+          : undefined;
+
+        clearConsoleState();
+        if (verifiedTotp) {
+          setMfaChallenge({
+            factorId: verifiedTotp.id,
+            email: sessionData.session?.user?.email ?? null,
+          });
+          setAuthError({ code: 'FORBIDDEN_MFA_REQUIRED', message });
+          navigate('/login', { replace: true });
+          return;
+        }
+
+        setAuthError({ code: 'FORBIDDEN_MFA_REQUIRED', message });
+        await supabase.auth.signOut();
+        navigate('/login', { replace: true });
+      } catch {
+        clearConsoleState();
+        setAuthError({ code: 'FORBIDDEN_MFA_REQUIRED', message });
+        await supabase.auth.signOut();
+        navigate('/login', { replace: true });
+      } finally {
+        mfaRedirectInFlightRef.current = false;
+      }
+    },
+    [clearConsoleState, navigate],
+  );
+
   useEffect(() => {
     return registerUnauthorizedHandler(handleUnauthorized);
   }, [handleUnauthorized]);
+
+  useEffect(() => {
+    return registerMfaRequiredHandler(() => {
+      void handleMfaRequired();
+    });
+  }, [handleMfaRequired]);
 
   const checkMfaAssurance = useCallback(
     async (email?: string | null): Promise<'ok' | 'challenge' | 'error'> => {
@@ -176,26 +233,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch (err) {
         if (err instanceof StructuredApiError) {
           if (err.code === 'FORBIDDEN_MFA_REQUIRED') {
-            try {
-              const [{ data: sessionData }, { data: factorsData, error: factorsError }] =
-                await Promise.all([supabase.auth.getSession(), supabase.auth.mfa.listFactors()]);
-              const verifiedTotp = !factorsError
-                ? factorsData?.totp?.find((f) => f.status === 'verified')
-                : undefined;
-              if (verifiedTotp) {
-                setMfaChallenge({
-                  factorId: verifiedTotp.id,
-                  email: sessionData.session?.user?.email ?? null,
-                });
-                setAuthError({ code: err.code, message: err.message });
-                return false;
-              }
-            } catch {
-              // Fall through to strict sign-out below when factor check fails
-            }
-            setAuthError({ code: err.code, message: err.message });
-            clearConsoleState();
-            await supabase.auth.signOut();
+            await handleMfaRequired(err.message);
             return false;
           }
           if (err.code === 'FORBIDDEN_NOT_ADMIN' || err.code === 'FORBIDDEN_INACTIVE_ADMIN') {
@@ -219,7 +257,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
     },
-    [clearConsoleState, handleUnauthorized, selectedDays],
+    [clearConsoleState, handleMfaRequired, handleUnauthorized, selectedDays],
   );
 
   useEffect(() => {
@@ -266,6 +304,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             ? null
             : prev,
         );
+      } else if ((event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN') && adminRef.current) {
+        void (async () => {
+          try {
+            const { data: aalData, error: aalError } =
+              await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+            if (
+              !aalError &&
+              aalData &&
+              aalData.currentLevel !== 'aal2' &&
+              aalData.nextLevel === 'aal2' &&
+              adminRef.current
+            ) {
+              await handleMfaRequired();
+            }
+          } catch {
+            // Leave active session unchanged on transient assurance check failures
+          }
+        })();
       }
     });
 
@@ -377,23 +433,49 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return false;
         }
 
-        const { error: setSessionError } = await supabase.auth.setSession({
-          access_token: data.access_token,
-          refresh_token: data.refresh_token,
-        });
+        const { data: existingSessionData } = await supabase.auth.getSession();
+        let storedAlreadyAal2 = false;
+        if (existingSessionData.session?.access_token) {
+          const { data: existingAal, error: existingAalError } =
+            await supabase.auth.mfa.getAuthenticatorAssuranceLevel(
+              existingSessionData.session.access_token,
+            );
+          storedAlreadyAal2 = !existingAalError && existingAal?.currentLevel === 'aal2';
+        }
 
-        if (setSessionError) {
+        if (!storedAlreadyAal2) {
+          const { error: setSessionError } = await supabase.auth.setSession({
+            access_token: data.access_token,
+            refresh_token: data.refresh_token,
+          });
+
+          if (setSessionError) {
+            setAuthError({
+              code: 'MFA_ASSURANCE_NOT_UPGRADED',
+              message:
+                setSessionError.message ||
+                'Unable to persist the upgraded AAL2 session. Please try again.',
+            });
+            return false;
+          }
+        }
+
+        const { data: finalSessionData, error: finalSessionError } =
+          await supabase.auth.getSession();
+        const upgradedAccessToken = finalSessionData.session?.access_token;
+
+        if (finalSessionError || !upgradedAccessToken) {
           setAuthError({
             code: 'MFA_ASSURANCE_NOT_UPGRADED',
             message:
-              setSessionError.message ||
-              'Unable to persist the upgraded AAL2 session. Please try again.',
+              finalSessionError?.message ||
+              'Unable to read the upgraded AAL2 session. Please try again.',
           });
           return false;
         }
 
         const { data: aalData, error: aalError } =
-          await supabase.auth.mfa.getAuthenticatorAssuranceLevel(data.access_token);
+          await supabase.auth.mfa.getAuthenticatorAssuranceLevel(upgradedAccessToken);
 
         if (aalError || aalData?.currentLevel !== 'aal2') {
           setAuthError({
@@ -406,7 +488,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
 
         setMfaChallenge(null);
-        const hydrated = await hydrateAdminSession(selectedDays, data.access_token);
+        const hydrated = await hydrateAdminSession(selectedDays, upgradedAccessToken);
         if (hydrated) {
           navigate('/', { replace: true });
         }
