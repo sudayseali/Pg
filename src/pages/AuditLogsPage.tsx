@@ -66,32 +66,40 @@ export function AuditLogsPage() {
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [exportingServer, setExportingServer] = useState(false);
 
-  // Filters (initialized from URL params)
-  const initialAction = getParam('action');
-  const initialActorId = getParam('actorId');
-  const initialActorType = getParam('actorType');
-  const initialTargetType = getParam('targetType');
-  const initialTargetId = getParam('targetId');
+  // Filters (initialized and synced from URL params)
+  const urlAction = getParam('action');
+  const urlActorId = getParam('actorId');
+  const urlActorType = getParam('actorType');
+  const urlTargetType = getParam('targetType');
+  const urlTargetId = getParam('targetId');
 
   const [searchInput, setSearchInput] = useState(urlQ);
   const [activeSearch, setActiveSearch] = useState(urlQ);
-  const [filterAction, setFilterAction] = useState(initialAction);
+  const [filterAction, setFilterAction] = useState(urlAction);
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(
-    Boolean(initialActorId || initialActorType || initialTargetType || initialTargetId),
+    Boolean(urlActorId || urlActorType || urlTargetType || urlTargetId),
   );
-  const [actorId, setActorId] = useState(initialActorId);
-  const [actorType, setActorType] = useState(initialActorType);
-  const [targetType, setTargetType] = useState(initialTargetType);
-  const [targetId, setTargetId] = useState(initialTargetId);
+  const [actorId, setActorId] = useState(urlActorId);
+  const [actorType, setActorType] = useState(urlActorType);
+  const [targetType, setTargetType] = useState(urlTargetType);
+  const [targetId, setTargetId] = useState(urlTargetId);
   const [ipAddress, setIpAddress] = useState('');
 
   useEffect(() => {
     setSearchInput(urlQ);
     setActiveSearch(urlQ);
+    setFilterAction(urlAction);
+    setActorId(urlActorId);
+    setActorType(urlActorType);
+    setTargetType(urlTargetType);
+    setTargetId(urlTargetId);
+    if (urlActorId || urlActorType || urlTargetType || urlTargetId) {
+      setShowAdvancedFilters(true);
+    }
     setPage(1);
-  }, [urlQ]);
+  }, [urlQ, urlAction, urlActorId, urlActorType, urlTargetType, urlTargetId]);
 
   const loadLogs = useCallback(async () => {
     if (!permitted) return;

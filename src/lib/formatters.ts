@@ -1305,7 +1305,7 @@ export function validateAntiFraudConfig(
     { field: 'country_hopping_distinct_24h_limit', label: 'Distinct Countries Limit (24h)', min: 2, max: 10, integer: true },
     { field: 'high_risk_threshold', label: 'High Risk Withdrawal Threshold', min: 20, max: 95, integer: true },
     { field: 'offer_reversal_min_conversions', label: 'Offer Reversal Min Conversions', min: 3, max: 50, integer: true },
-    { field: 'offer_reversal_rate_threshold_percent', label: 'Offer Reversal Rate Threshold (%)', min: 15, max: 90, integer: false },
+    { field: 'offer_reversal_rate_threshold_percent', label: 'Offer Reversal Rate Threshold (%)', min: 15, max: 90, integer: true },
     { field: 'user_reversal_review_threshold', label: 'User Reversal Review Threshold', min: 1, max: 10, integer: true },
   ];
 

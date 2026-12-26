@@ -35,6 +35,7 @@ export function QuickJumpPalette({
   const { admin } = useAuth();
   const navigate = useNavigate();
   const inputRef = useRef<HTMLInputElement>(null);
+  const itemRefs = useRef<Record<number, HTMLButtonElement | null>>({});
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
 
@@ -138,6 +139,18 @@ export function QuickJumpPalette({
     setActiveIndex(0);
   }, [query]);
 
+  useEffect(() => {
+    setActiveIndex((prev) => {
+      if (entries.length === 0) return 0;
+      return prev >= entries.length ? entries.length - 1 : prev;
+    });
+  }, [entries.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    itemRefs.current[activeIndex]?.scrollIntoView({ block: 'nearest' });
+  }, [activeIndex, open]);
+
   function handleSelect(entry: PaletteEntry | undefined) {
     if (!entry) return;
     navigate(entry.href);
@@ -158,7 +171,8 @@ export function QuickJumpPalette({
       );
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      handleSelect(entries[activeIndex]);
+      const safeIndex = entries.length > 0 ? Math.min(activeIndex, entries.length - 1) : 0;
+      handleSelect(entries[safeIndex]);
     }
   }
 
@@ -220,7 +234,11 @@ export function QuickJumpPalette({
                       </p>
                     ) : null}
                     <button
+                      ref={(el) => {
+                        itemRefs.current[idx] = el;
+                      }}
                       type="button"
+                      data-active={active ? 'true' : 'false'}
                       onMouseEnter={() => setActiveIndex(idx)}
                       onClick={() => handleSelect(entry)}
                       className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs transition-colors ${

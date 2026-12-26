@@ -1003,7 +1003,7 @@ export function AntiFraudAutomationControlCenter({
                   value={config.offer_reversal_rate_threshold_percent}
                   min={15}
                   max={90}
-                  step={0.5}
+                  step={1}
                   disabled={!canManageSettings || loading}
                   onChange={(v) => updateField('offer_reversal_rate_threshold_percent', v)}
                 />

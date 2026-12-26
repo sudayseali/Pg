@@ -1065,11 +1065,18 @@ test('validateAntiFraudConfig enforces all numeric bounds, suspend mode, and int
     assert.equal(res.valid, false, `Expected ${field}=${String(badVal)} to fail validation`);
   }
 
-  // Fractional reversal rate within [15, 90] is permitted
+  // Reversal rate must be a whole integer matching backend clampInt parsing
+  const fractionalRateResult = validateAntiFraudConfig({
+    ...DEFAULT_ANTI_FRAUD_CONFIG,
+    offer_reversal_rate_threshold_percent: 37.5,
+  });
+  assert.equal(fractionalRateResult.valid, false);
+  assert.match(fractionalRateResult.error ?? '', /whole number/i);
+
   assert.deepEqual(
     validateAntiFraudConfig({
       ...DEFAULT_ANTI_FRAUD_CONFIG,
-      offer_reversal_rate_threshold_percent: 37.5,
+      offer_reversal_rate_threshold_percent: 37,
     }),
     { valid: true },
   );

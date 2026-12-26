@@ -52,22 +52,27 @@ export function TransactionsPage() {
 
   const permitted = hasPermission(admin?.role, 'view_transactions');
 
-  const initialUserId = getParam('userId');
-  const initialType = getParam('type') || 'all';
+  const urlUserId = getParam('userId');
+  const urlType = getParam('type') || 'all';
+  const nextUrlStatus = urlStatus || 'all';
   const [searchInput, setSearchInput] = useState(urlQ);
   const [activeSearch, setActiveSearch] = useState(urlQ);
-  const [userIdInput, setUserIdInput] = useState(initialUserId);
-  const [activeUserId, setActiveUserId] = useState(initialUserId);
-  const [typeFilter, setTypeFilter] = useState<string>(initialType);
-  const [statusFilter, setStatusFilter] = useState<string>(urlStatus || 'all');
+  const [userIdInput, setUserIdInput] = useState(urlUserId);
+  const [activeUserId, setActiveUserId] = useState(urlUserId);
+  const [typeFilter, setTypeFilter] = useState<string>(urlType);
+  const [statusFilter, setStatusFilter] = useState<string>(nextUrlStatus);
   const [page, setPage] = useState(1);
   const limit = 30;
 
   useEffect(() => {
     setSearchInput(urlQ);
     setActiveSearch(urlQ);
+    setUserIdInput(urlUserId);
+    setActiveUserId(urlUserId);
+    setTypeFilter(urlType);
+    setStatusFilter(nextUrlStatus);
     setPage(1);
-  }, [urlQ]);
+  }, [urlQ, urlUserId, urlType, nextUrlStatus]);
 
   const [transactions, setTransactions] = useState<RecentTransaction[]>([]);
   const [total, setTotal] = useState(0);

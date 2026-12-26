@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Download, Search, ShieldAlert, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -61,14 +61,25 @@ export function WithdrawalsPage() {
   const [submitting, setSubmitting] = useState(false);
   const [exportingServer, setExportingServer] = useState(false);
 
+  const statusFilterRef = useRef<StatusFilter>(statusFilter);
   const permitted = hasPermission(admin?.role, 'manage_withdrawals');
 
   useEffect(() => {
-    if (urlStatus && VALID_STATUS_FILTERS.includes(urlStatus as StatusFilter) && urlStatus !== statusFilter) {
-      setStatusFilter(urlStatus as StatusFilter);
+    statusFilterRef.current = statusFilter;
+  }, [statusFilter]);
+
+  useEffect(() => {
+    const nextStatus: StatusFilter =
+      urlStatus && VALID_STATUS_FILTERS.includes(urlStatus as StatusFilter)
+        ? (urlStatus as StatusFilter)
+        : urlId
+          ? 'all'
+          : 'pending';
+    if (nextStatus !== statusFilterRef.current) {
+      setStatusFilter(nextStatus);
       setPage(1);
     }
-  }, [urlStatus, statusFilter]);
+  }, [urlStatus, urlId]);
 
   useEffect(() => {
     if (urlQuery !== searchQuery) {
@@ -81,15 +92,13 @@ export function WithdrawalsPage() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const next = searchInput.trim();
-      setSearchQuery((prev) => {
-        if (prev === next) return prev;
-        setPage(1);
-        setParams({ q: next || null });
-        return next;
-      });
+      if (next === searchQuery) return;
+      setSearchQuery(next);
+      setPage(1);
+      setParams({ q: next || null });
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [searchInput, setParams]);
+  }, [searchInput, searchQuery, setParams]);
 
   const fetchWithdrawals = useCallback(async () => {
     if (!permitted) return;

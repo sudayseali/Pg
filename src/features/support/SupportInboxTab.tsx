@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bot,
@@ -113,13 +113,27 @@ export function SupportInboxTab({
   const [deleteTarget, setDeleteTarget] = useState<SupportMessage | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const statusFilterRef = useRef<StatusFilter>(statusFilter);
+  const selectedMsgIdRef = useRef<string | null>(selectedMsg?.id ?? null);
 
   useEffect(() => {
-    if (urlStatus && VALID_STATUS_FILTERS.includes(urlStatus as StatusFilter) && urlStatus !== statusFilter) {
-      setStatusFilter(urlStatus as StatusFilter);
+    statusFilterRef.current = statusFilter;
+  }, [statusFilter]);
+
+  useEffect(() => {
+    selectedMsgIdRef.current = selectedMsg?.id ?? null;
+  }, [selectedMsg]);
+
+  useEffect(() => {
+    const nextStatus: StatusFilter =
+      urlStatus && VALID_STATUS_FILTERS.includes(urlStatus as StatusFilter)
+        ? (urlStatus as StatusFilter)
+        : 'all';
+    if (nextStatus !== statusFilterRef.current) {
+      setStatusFilter(nextStatus);
       setPage(1);
     }
-  }, [urlStatus, statusFilter]);
+  }, [urlStatus]);
 
   useEffect(() => {
     if (urlQuery !== activeSearch) {
@@ -160,13 +174,16 @@ export function SupportInboxTab({
       setOpenSupportCount(nextOpenCount);
       onOpenCountChange(nextOpenCount);
 
-      setSelectedMsg((prev) => {
-        const deepLinked = urlId ? list.find((m) => m.id === urlId || m.case_id === urlId) : null;
-        const nextSelected =
-          deepLinked ?? (prev ? list.find((m) => m.id === prev.id) ?? list[0] ?? null : list[0] ?? null);
-        syncSelectedForm(nextSelected);
-        return nextSelected;
-      });
+      const prevSelectedId = selectedMsgIdRef.current;
+      const deepLinked = urlId ? list.find((m) => m.id === urlId || m.case_id === urlId) : null;
+      const nextSelected =
+        deepLinked ??
+        (prevSelectedId
+          ? (list.find((m) => m.id === prevSelectedId) ?? list[0] ?? null)
+          : (list[0] ?? null));
+      selectedMsgIdRef.current = nextSelected?.id ?? null;
+      setSelectedMsg(nextSelected);
+      syncSelectedForm(nextSelected);
     } catch (err) {
       pushToast({
         variant: 'error',

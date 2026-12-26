@@ -551,8 +551,14 @@ export function AdvertisersPage() {
           canManageBalances={canManageBalances}
           canManageUsers={canManageUsers}
           canViewAuditLogs={canViewAuditLogs}
-          onStatusFilterChange={(next) => setStatus(next)}
-          onSearchChange={(next) => setQuery(next)}
+          onStatusFilterChange={(next) => {
+            setAdvPage(1);
+            setStatus(next);
+          }}
+          onSearchChange={(next) => {
+            setAdvPage(1);
+            setQuery(next);
+          }}
           onPageChange={setAdvPage}
           onClearFocusId={clearId}
           onRefresh={async () => {
@@ -621,10 +627,22 @@ export function AdvertisersPage() {
           canRunSlaCheck={canRunSlaCheck}
           canReviewSubmissions={canReviewSubmissions}
           canManageBalances={canManageBalances}
-          onStatusFilterChange={(next) => setStatus(next)}
-          onSlaOverdueOnlyChange={setSubSlaOverdueOnly}
-          onAdvertiserFilterChange={setSubAdvertiserFilter}
-          onTaskFilterChange={setSubTaskFilter}
+          onStatusFilterChange={(next) => {
+            setSubPage(1);
+            setStatus(next);
+          }}
+          onSlaOverdueOnlyChange={(next) => {
+            setSubPage(1);
+            setSubSlaOverdueOnly(next);
+          }}
+          onAdvertiserFilterChange={(next) => {
+            setSubPage(1);
+            setSubAdvertiserFilter(next);
+          }}
+          onTaskFilterChange={(next) => {
+            setSubPage(1);
+            setSubTaskFilter(next);
+          }}
           onPageChange={setSubPage}
           onResetFilters={() => {
             setStatus('all');

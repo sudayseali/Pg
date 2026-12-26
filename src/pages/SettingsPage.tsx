@@ -287,14 +287,12 @@ export function SettingsPage() {
     if (key === 'advertiser_config') {
       setAdvConfigError(null);
     }
-    setStructuredDrafts((prev) => {
-      const nextObj = { ...(prev[key] ?? {}), [field]: value };
-      setRawDrafts((rawPrev) => ({
-        ...rawPrev,
-        [key]: JSON.stringify(nextObj, null, 2),
-      }));
-      return { ...prev, [key]: nextObj };
-    });
+    const nextObj = { ...(structuredDrafts[key] ?? {}), [field]: value };
+    setStructuredDrafts((prev) => ({ ...prev, [key]: nextObj }));
+    setRawDrafts((rawPrev) => ({
+      ...rawPrev,
+      [key]: JSON.stringify(nextObj, null, 2),
+    }));
   }
 
   function toggleRawMode(item: AppSettingItem) {

@@ -32,6 +32,7 @@ import { useAuth } from '../../context/AuthContext';
 import {
   canAccessRoute,
   getVisibleAdvertiserTabs,
+  hasPermission,
   ROLE_LABELS,
   type AdvertiserTabId,
 } from '../../lib/rbac';
@@ -45,6 +46,7 @@ interface NavItem {
   to: string;
   pathname: string;
   matchTab?: string;
+  matchTabs?: string[];
   isDefaultTab?: boolean;
   advertiserTab?: AdvertiserTabId;
   label: string;
@@ -75,10 +77,11 @@ function isNavItemActive(item: NavItem, currentPathname: string, currentTab: str
   if (currentPathname !== item.pathname) {
     return false;
   }
-  if (!item.matchTab) {
+  if (!item.matchTab && (!item.matchTabs || item.matchTabs.length === 0)) {
     return true;
   }
   if (currentTab) {
+    if (item.matchTabs?.includes(currentTab)) return true;
     return currentTab === item.matchTab;
   }
   return Boolean(item.isDefaultTab);
@@ -142,195 +145,218 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     [admin?.role],
   );
 
-  const navGroups: NavGroup[] = [
-    {
-      heading: 'QUEUES',
-      items: [
-        {
-          to: '/',
-          pathname: '/',
-          label: 'Overview',
-          icon: LayoutDashboard,
-          keywords: 'dashboard home summary metrics kpi',
-        },
-        {
-          to: '/withdrawals',
-          pathname: '/withdrawals',
-          label: 'Withdrawals',
-          icon: ArrowUpRight,
-          badge: stats?.pendingWithdrawals ?? 0,
-          keywords: 'payouts usdt trx approve reject queue',
-        },
-        {
-          to: '/tasks?tab=submissions',
-          pathname: '/tasks',
-          matchTab: 'submissions',
-          label: 'Task Proofs',
-          icon: CheckSquare,
-          badge: stats?.pendingSubmissions ?? 0,
-          keywords: 'submissions proofs review approve reject',
-        },
-        {
-          to: '/offers?tab=disputes',
-          pathname: '/offers',
-          matchTab: 'disputes',
-          label: 'Offer Disputes',
-          icon: MessageSquareWarning,
-          badge: openDisputesCount,
-          keywords: 'offerwall disputes appeals',
-        },
-        {
-          to: '/support?tab=inbox',
-          pathname: '/support',
-          matchTab: 'inbox',
-          isDefaultTab: true,
-          label: 'Support Inbox',
-          icon: Inbox,
-          badge: openSupportCount,
-          keywords: 'tickets messages support helpdesk',
-        },
-      ],
-    },
-    {
-      heading: 'FINANCE',
-      items: [
-        {
-          to: '/transactions',
-          pathname: '/transactions',
-          label: 'Transactions',
-          icon: ArrowLeftRight,
-          keywords: 'ledger history credits debits wallet',
-        },
-        {
-          to: '/advertisers?tab=deposits',
-          pathname: '/advertisers',
-          matchTab: 'deposits',
-          advertiserTab: 'deposits',
-          label: 'Advertiser Deposits',
-          icon: Wallet,
-          keywords: 'invoices reconciliation nowpayments faucetpay',
-        },
-        {
-          to: '/advertisers?tab=referrals',
-          pathname: '/advertisers',
-          matchTab: 'referrals',
-          advertiserTab: 'referrals',
-          label: 'Referrals',
-          icon: Share2,
-          keywords: 'affiliate commissions advertiser referrals',
-        },
-      ],
-    },
-    {
-      heading: 'MARKETPLACE',
-      items: [
-        {
-          to: '/tasks?tab=tasks',
-          pathname: '/tasks',
-          matchTab: 'tasks',
-          isDefaultTab: true,
-          label: 'Tasks',
-          icon: CheckSquare,
-          keywords: 'micro tasks cpa telegram postback',
-        },
-        {
-          to: '/offers?tab=catalog',
-          pathname: '/offers',
-          matchTab: 'catalog',
-          isDefaultTab: true,
-          label: 'Offers',
-          icon: Layers,
-          keywords: 'offerwall catalog providers conversions',
-        },
-        {
-          to: '/advertisers?tab=advertisers',
-          pathname: '/advertisers',
-          matchTab: 'advertisers',
-          isDefaultTab: true,
-          advertiserTab: 'advertisers',
-          label: 'Advertisers',
-          icon: Megaphone,
-          keywords: 'brands sponsors balances',
-        },
-        {
-          to: '/advertisers?tab=campaigns',
-          pathname: '/advertisers',
-          matchTab: 'campaigns',
-          advertiserTab: 'campaigns',
-          label: 'Campaigns',
-          icon: Briefcase,
-          keywords: 'escrow ads campaigns',
-        },
-      ],
-    },
-    {
-      heading: 'TRUST & SAFETY',
-      items: [
-        {
-          to: '/users',
-          pathname: '/users',
-          label: 'Users & Wallets',
-          icon: Users,
-          keywords: 'workers accounts balances bans telegram',
-        },
-        {
-          to: '/security',
-          pathname: '/security',
-          label: 'Anti-Fraud & Risk',
-          icon: Shield,
-          keywords: 'vpn proxy risk queue fraud radar automation',
-        },
-        {
-          to: '/audit-logs',
-          pathname: '/audit-logs',
-          label: 'Audit Logs',
-          icon: FileText,
-          keywords: 'traceability history admin actions',
-        },
-      ],
-    },
-    {
-      heading: 'SYSTEM',
-      items: [
-        {
-          to: '/support?tab=broadcast',
-          pathname: '/support',
-          matchTab: 'broadcast',
-          label: 'Broadcasts',
-          icon: Radio,
-          keywords: 'announcements telegram broadcast',
-        },
-        {
-          to: '/settings',
-          pathname: '/settings',
-          label: 'Settings',
-          icon: Settings,
-          keywords: 'config payouts maintenance session timeout 2fa mfa',
-        },
-        {
-          to: '/admins',
-          pathname: '/admins',
-          label: 'Admin Team',
-          icon: UserCog,
-          keywords: 'roles permissions team rbac',
-        },
-      ],
-    },
-  ];
+  const canViewDashboard = hasPermission(admin?.role, 'view_dashboard');
+  const canReviewSubmissions = hasPermission(admin?.role, 'review_submissions');
+  const defaultTasksTab = canReviewSubmissions ? 'submissions' : 'tasks';
+  const defaultOffersTab = canViewDashboard ? 'analytics' : 'disputes';
 
-  const visibleGroups = navGroups
-    .map((group) => ({
-      ...group,
-      items: group.items.filter((item) => {
-        if (!canAccessRoute(admin?.role, item.pathname)) return false;
-        if (item.advertiserTab && !visibleAdvertiserTabs.has(item.advertiserTab)) return false;
-        return true;
-      }),
-    }))
-    .filter((group) => group.items.length > 0);
+  const visibleGroups = useMemo(() => {
+    const navGroups: NavGroup[] = [
+      {
+        heading: 'QUEUES',
+        items: [
+          {
+            to: '/',
+            pathname: '/',
+            label: 'Overview',
+            icon: LayoutDashboard,
+            keywords: 'dashboard home summary metrics kpi',
+          },
+          {
+            to: '/withdrawals',
+            pathname: '/withdrawals',
+            label: 'Withdrawals',
+            icon: ArrowUpRight,
+            badge: stats?.pendingWithdrawals ?? 0,
+            keywords: 'payouts usdt trx approve reject queue',
+          },
+          {
+            to: '/tasks?tab=submissions',
+            pathname: '/tasks',
+            matchTab: 'submissions',
+            isDefaultTab: defaultTasksTab === 'submissions',
+            label: 'Task Proofs',
+            icon: CheckSquare,
+            badge: stats?.pendingSubmissions ?? 0,
+            keywords: 'submissions proofs review approve reject',
+          },
+          {
+            to: '/offers?tab=disputes',
+            pathname: '/offers',
+            matchTab: 'disputes',
+            isDefaultTab: defaultOffersTab === 'disputes',
+            label: 'Offer Disputes',
+            icon: MessageSquareWarning,
+            badge: openDisputesCount,
+            keywords: 'offerwall disputes appeals',
+          },
+          {
+            to: '/support?tab=inbox',
+            pathname: '/support',
+            matchTab: 'inbox',
+            isDefaultTab: true,
+            label: 'Support Inbox',
+            icon: Inbox,
+            badge: openSupportCount,
+            keywords: 'tickets messages support helpdesk',
+          },
+        ],
+      },
+      {
+        heading: 'FINANCE',
+        items: [
+          {
+            to: '/transactions',
+            pathname: '/transactions',
+            label: 'Transactions',
+            icon: ArrowLeftRight,
+            keywords: 'ledger history credits debits wallet',
+          },
+          {
+            to: '/advertisers?tab=deposits',
+            pathname: '/advertisers',
+            matchTab: 'deposits',
+            advertiserTab: 'deposits',
+            label: 'Advertiser Deposits',
+            icon: Wallet,
+            keywords: 'invoices reconciliation nowpayments faucetpay',
+          },
+          {
+            to: '/advertisers?tab=referrals',
+            pathname: '/advertisers',
+            matchTab: 'referrals',
+            advertiserTab: 'referrals',
+            label: 'Referrals',
+            icon: Share2,
+            keywords: 'affiliate commissions advertiser referrals',
+          },
+        ],
+      },
+      {
+        heading: 'MARKETPLACE',
+        items: [
+          {
+            to: '/tasks?tab=tasks',
+            pathname: '/tasks',
+            matchTab: 'tasks',
+            isDefaultTab: defaultTasksTab === 'tasks',
+            label: 'Tasks',
+            icon: CheckSquare,
+            keywords: 'micro tasks cpa telegram postback',
+          },
+          {
+            to: '/offers',
+            pathname: '/offers',
+            matchTab: 'analytics',
+            matchTabs: ['analytics', 'providers', 'catalog', 'conversions'],
+            isDefaultTab: defaultOffersTab === 'analytics',
+            label: 'Offers',
+            icon: Layers,
+            keywords: 'offerwall catalog providers conversions analytics',
+          },
+          {
+            to: '/advertisers?tab=advertisers',
+            pathname: '/advertisers',
+            matchTab: 'advertisers',
+            isDefaultTab: true,
+            advertiserTab: 'advertisers',
+            label: 'Advertisers',
+            icon: Megaphone,
+            keywords: 'brands sponsors balances',
+          },
+          {
+            to: '/advertisers?tab=campaigns',
+            pathname: '/advertisers',
+            matchTab: 'campaigns',
+            advertiserTab: 'campaigns',
+            label: 'Campaigns',
+            icon: Briefcase,
+            keywords: 'escrow ads campaigns',
+          },
+        ],
+      },
+      {
+        heading: 'TRUST & SAFETY',
+        items: [
+          {
+            to: '/users',
+            pathname: '/users',
+            label: 'Users & Wallets',
+            icon: Users,
+            keywords: 'workers accounts balances bans telegram',
+          },
+          {
+            to: '/security',
+            pathname: '/security',
+            label: 'Anti-Fraud & Risk',
+            icon: Shield,
+            keywords: 'vpn proxy risk queue fraud radar automation',
+          },
+          {
+            to: '/audit-logs',
+            pathname: '/audit-logs',
+            label: 'Audit Logs',
+            icon: FileText,
+            keywords: 'traceability history admin actions',
+          },
+        ],
+      },
+      {
+        heading: 'SYSTEM',
+        items: [
+          {
+            to: '/support?tab=broadcast',
+            pathname: '/support',
+            matchTab: 'broadcast',
+            label: 'Broadcasts',
+            icon: Radio,
+            keywords: 'announcements telegram broadcast',
+          },
+          {
+            to: '/settings',
+            pathname: '/settings',
+            label: 'Settings',
+            icon: Settings,
+            keywords: 'config payouts maintenance session timeout 2fa mfa',
+          },
+          {
+            to: '/admins',
+            pathname: '/admins',
+            label: 'Admin Team',
+            icon: UserCog,
+            keywords: 'roles permissions team rbac',
+          },
+        ],
+      },
+    ];
 
-  const allVisibleItems = visibleGroups.flatMap((g) =>
-    g.items.map((item) => ({ ...item, groupHeading: g.heading })),
+    return navGroups
+      .map((group) => ({
+        ...group,
+        items: group.items.filter((item) => {
+          if (!canAccessRoute(admin?.role, item.pathname)) return false;
+          if (item.advertiserTab && !visibleAdvertiserTabs.has(item.advertiserTab)) return false;
+          return true;
+        }),
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [
+    admin?.role,
+    defaultOffersTab,
+    defaultTasksTab,
+    openDisputesCount,
+    openSupportCount,
+    stats?.pendingSubmissions,
+    stats?.pendingWithdrawals,
+    visibleAdvertiserTabs,
+  ]);
+
+  const allVisibleItems = useMemo(
+    () =>
+      visibleGroups.flatMap((g) =>
+        g.items.map((item) => ({ ...item, groupHeading: g.heading })),
+      ),
+    [visibleGroups],
   );
 
   const activeNavItem = allVisibleItems.find((item) =>
@@ -350,8 +376,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         icon: item.icon,
         keywords: item.keywords,
       })),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [admin?.role, stats?.pendingWithdrawals, stats?.pendingSubmissions, openDisputesCount, openSupportCount],
+    [allVisibleItems],
   );
 
   const canViewWithdrawals = canAccessRoute(admin?.role, '/withdrawals');

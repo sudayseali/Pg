@@ -25,6 +25,7 @@ import type {
 } from '../types/admin';
 
 export type AdminDataDays = 7 | 14 | 30;
+const DEFAULT_ADMIN_DATA_DAYS: AdminDataDays = 14;
 
 const LAST_ACTIVITY_STORAGE_KEY = 'payvora_admin_last_activity_at';
 const IDLE_TIMEOUT_MINUTES_STORAGE_KEY = 'payvora_admin_idle_timeout_minutes';
@@ -131,7 +132,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [dailySeries, setDailySeries] = useState<DailySeriesEntry[]>([]);
   const [unitEconomics, setUnitEconomics] = useState<UnitEconomics | null>(null);
   const [topEarners, setTopEarners] = useState<TopEarnerRecord[]>([]);
-  const [selectedDays, setSelectedDays] = useState<AdminDataDays>(14);
+  const [selectedDays, setSelectedDays] = useState<AdminDataDays>(DEFAULT_ADMIN_DATA_DAYS);
   const [sessionPolicy, setSessionPolicy] = useState<AdminSessionPolicyResponse | null>(null);
   const [openDisputesCount, setOpenDisputesCount] = useState<number>(0);
   const [openSupportCount, setOpenSupportCount] = useState<number>(0);
@@ -403,38 +404,48 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let active = true;
     async function bootstrap() {
-      if (!isSupabaseConfigured()) {
+      try {
+        if (!isSupabaseConfigured()) {
+          return;
+        }
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+
+        if (!session) {
+          return;
+        }
+
+        const storedLastActivity = readStoredLastActivity();
+        const storedTimeoutMinutes = readStoredIdleTimeoutMinutes();
+        const storedTimeoutMs = storedTimeoutMinutes * 60 * 1000;
+        idleTimeoutMinutesRef.current = storedTimeoutMinutes;
+
+        if (storedLastActivity !== null && Date.now() - storedLastActivity >= storedTimeoutMs) {
+          await handleIdleTimeout(storedTimeoutMinutes);
+          return;
+        }
+
+        const mfaStatus = await checkMfaAssurance(session.user?.email);
+        if (mfaStatus !== 'ok') {
+          return;
+        }
+
+        await hydrateAdminSession(DEFAULT_ADMIN_DATA_DAYS, undefined, { passive: true });
+      } catch (err) {
+        clearConsoleState();
+        if (active) {
+          setAuthError({
+            code: 'SESSION_BOOTSTRAP_FAILED',
+            message:
+              err instanceof Error && err.message.trim()
+                ? err.message
+                : 'Unable to verify your administrator session. Please sign in again.',
+          });
+        }
+      } finally {
         if (active) setLoading(false);
-        return;
       }
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      if (!session) {
-        if (active) setLoading(false);
-        return;
-      }
-
-      const storedLastActivity = readStoredLastActivity();
-      const storedTimeoutMinutes = readStoredIdleTimeoutMinutes();
-      const storedTimeoutMs = storedTimeoutMinutes * 60 * 1000;
-      idleTimeoutMinutesRef.current = storedTimeoutMinutes;
-
-      if (storedLastActivity !== null && Date.now() - storedLastActivity >= storedTimeoutMs) {
-        await handleIdleTimeout(storedTimeoutMinutes);
-        if (active) setLoading(false);
-        return;
-      }
-
-      const mfaStatus = await checkMfaAssurance(session.user?.email);
-      if (mfaStatus !== 'ok') {
-        if (active) setLoading(false);
-        return;
-      }
-
-      await hydrateAdminSession(14, undefined, { passive: true });
-      if (active) setLoading(false);
     }
 
     void bootstrap();

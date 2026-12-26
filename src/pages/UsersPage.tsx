@@ -98,6 +98,11 @@ export function UsersPage() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const lastAutoOpenedIdRef = useRef<string | null>(null);
+  const statusFilterRef = useRef<UserStatusFilter>(statusFilter);
+
+  useEffect(() => {
+    statusFilterRef.current = statusFilter;
+  }, [statusFilter]);
 
   useEffect(() => {
     setSearchInput(urlQuery);
@@ -106,8 +111,12 @@ export function UsersPage() {
   }, [urlQuery]);
 
   useEffect(() => {
-    if (urlStatus && VALID_USER_STATUSES.includes(urlStatus as UserStatusFilter)) {
-      setStatusFilter(urlStatus as UserStatusFilter);
+    const nextStatus: UserStatusFilter =
+      urlStatus && VALID_USER_STATUSES.includes(urlStatus as UserStatusFilter)
+        ? (urlStatus as UserStatusFilter)
+        : 'all';
+    if (nextStatus !== statusFilterRef.current) {
+      setStatusFilter(nextStatus);
       setPage(1);
     }
   }, [urlStatus]);
@@ -180,18 +189,6 @@ export function UsersPage() {
     void loadUsers();
   }, [loadUsers]);
 
-  if (!canManageUsers && !canManageBalances) {
-    return <AccessDenied role={admin?.role} required="Users & Wallets" />;
-  }
-
-  function handleSearchSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    const trimmed = searchInput.trim();
-    setPage(1);
-    setSearchQuery(trimmed);
-    setParams({ q: trimmed || null });
-  }
-
   const openUserDetails = useCallback(async (u: AppUser, syncUrl = true) => {
     if (syncUrl) {
       lastAutoOpenedIdRef.current = u.id;
@@ -237,6 +234,18 @@ export function UsersPage() {
     };
     void openUserDetails(placeholder, false);
   }, [urlId, users, canManageUsers, canManageBalances, openUserDetails]);
+
+  if (!canManageUsers && !canManageBalances) {
+    return <AccessDenied role={admin?.role} required="Users & Wallets" />;
+  }
+
+  function handleSearchSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmed = searchInput.trim();
+    setPage(1);
+    setSearchQuery(trimmed);
+    setParams({ q: trimmed || null });
+  }
 
   async function handleVerifyChannels(userId: string) {
     if (!canManageUsers || checkingChannels) return;
@@ -512,6 +521,8 @@ export function UsersPage() {
   }
 
   const profileUser = detailData?.user ?? detailUser;
+  const isSyntheticPlaceholder =
+    !detailData && Boolean(profileUser && profileUser.telegram_id === 0 && !profileUser.created_at);
 
   return (
     <div className="space-y-6">
@@ -739,12 +750,12 @@ export function UsersPage() {
       <Modal
         open={Boolean(detailUser)}
         title={
-          profileUser
+          profileUser && !isSyntheticPlaceholder
             ? `${profileUser.first_name || 'User'} ${profileUser.last_name || ''}`.trim()
             : 'User Details'
         }
         subtitle={
-          profileUser
+          profileUser && !isSyntheticPlaceholder
             ? `${profileUser.username ? `@${profileUser.username} · ` : ''}TG ID: ${profileUser.telegram_id ?? '—'}`
             : undefined
         }

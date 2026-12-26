@@ -91,16 +91,14 @@ export function TaskSubmissionsTab({
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const next = subSearchInput.trim();
-      setSubSearch((prev) => {
-        if (prev === next) return prev;
-        setSubPage(1);
-        setSelectedBatchIds([]);
-        onQueryChange(next);
-        return next;
-      });
+      if (next === subSearch) return;
+      setSubSearch(next);
+      setSubPage(1);
+      setSelectedBatchIds([]);
+      onQueryChange(next);
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [subSearchInput, onQueryChange]);
+  }, [subSearchInput, subSearch, onQueryChange]);
 
   const loadSubmissions = useCallback(async () => {
     if (!canReviewSubmissions) return;
@@ -254,20 +252,19 @@ export function TaskSubmissionsTab({
   }, [canReviewSubmissions, submissions, selectedSub, batchRejectOpen, submitReviewDecision]);
 
   function toggleBatchSelection(submissionId: string) {
-    setSelectedBatchIds((prev) => {
-      if (prev.includes(submissionId)) {
-        return prev.filter((id) => id !== submissionId);
-      }
-      if (prev.length >= MAX_BATCH_REJECT_IDS) {
-        pushToast({
-          variant: 'info',
-          title: `Batch limit reached (${MAX_BATCH_REJECT_IDS})`,
-          description: `You can reject up to ${MAX_BATCH_REJECT_IDS} pending platform submissions at a time.`,
-        });
-        return prev;
-      }
-      return [...prev, submissionId];
-    });
+    if (selectedBatchIds.includes(submissionId)) {
+      setSelectedBatchIds(selectedBatchIds.filter((id) => id !== submissionId));
+      return;
+    }
+    if (selectedBatchIds.length >= MAX_BATCH_REJECT_IDS) {
+      pushToast({
+        variant: 'info',
+        title: `Batch limit reached (${MAX_BATCH_REJECT_IDS})`,
+        description: `You can reject up to ${MAX_BATCH_REJECT_IDS} pending platform submissions at a time.`,
+      });
+      return;
+    }
+    setSelectedBatchIds([...selectedBatchIds, submissionId]);
   }
 
   async function handleBatchReject(e: React.FormEvent) {

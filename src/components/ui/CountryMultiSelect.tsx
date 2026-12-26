@@ -82,14 +82,12 @@ export function CountryMultiSelect({
 
   function toggleDropdown() {
     if (disabled) return;
-    setOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        setQuery('');
-        window.setTimeout(() => searchInputRef.current?.focus(), 0);
-      }
-      return next;
-    });
+    const next = !open;
+    setOpen(next);
+    if (next) {
+      setQuery('');
+      window.setTimeout(() => searchInputRef.current?.focus(), 0);
+    }
   }
 
   function handleSelectInternational() {
