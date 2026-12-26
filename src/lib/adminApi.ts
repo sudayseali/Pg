@@ -69,6 +69,47 @@ import type {
 let unauthorizedHandler: (() => void) | null = null;
 let mfaRequiredHandler: (() => void) | null = null;
 let idleTimeoutHandler: (() => void) | null = null;
+let inFlightRefreshPromise: Promise<string | null> | null = null;
+
+async function getSupersededAal2Token(failedToken: string): Promise<string | null> {
+  try {
+    const {
+      data: { session },
+      error: sessionError,
+    } = await supabase.auth.getSession();
+    const storedToken = session?.access_token;
+    if (sessionError || !storedToken || storedToken === failedToken) {
+      return null;
+    }
+    const { data: aalData, error: aalError } =
+      await supabase.auth.mfa.getAuthenticatorAssuranceLevel(storedToken);
+    if (!aalError && aalData?.currentLevel === 'aal2') {
+      return storedToken;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function refreshSessionSingleFlight(): Promise<string | null> {
+  if (!inFlightRefreshPromise) {
+    inFlightRefreshPromise = (async () => {
+      try {
+        const { data: refreshed, error: refreshError } = await supabase.auth.refreshSession();
+        if (refreshError || !refreshed.session?.access_token) {
+          return null;
+        }
+        return refreshed.session.access_token;
+      } catch {
+        return null;
+      } finally {
+        inFlightRefreshPromise = null;
+      }
+    })();
+  }
+  return inFlightRefreshPromise;
+}
 
 export function registerUnauthorizedHandler(handler: () => void): () => void {
   unauthorizedHandler = handler;
@@ -196,17 +237,22 @@ export async function callAdminApi<T>(
     throw initial.error!;
   }
 
-  const { data: refreshed, error: refreshError } = await supabase.auth.refreshSession();
-  if (refreshError || !refreshed.session?.access_token) {
-    if (isInitialMfaRequired) {
-      if (mfaRequiredHandler) mfaRequiredHandler();
-    } else if (unauthorizedHandler) {
-      unauthorizedHandler();
+  const supersededAal2Token = await getSupersededAal2Token(accessToken);
+  const retryAccessToken = supersededAal2Token ?? (await refreshSessionSingleFlight());
+
+  if (!retryAccessToken) {
+    const activeAal2Token = await getSupersededAal2Token(accessToken);
+    if (!activeAal2Token) {
+      if (isInitialMfaRequired) {
+        if (mfaRequiredHandler) mfaRequiredHandler();
+      } else if (unauthorizedHandler) {
+        unauthorizedHandler();
+      }
     }
     throw initial.error!;
   }
 
-  const retried = await executeAdminFetch<T>(action, payload, refreshed.session.access_token);
+  const retried = await executeAdminFetch<T>(action, payload, retryAccessToken);
   if (!retried.error && retried.data !== undefined) {
     return retried.data;
   }
@@ -221,17 +267,25 @@ export async function callAdminApi<T>(
   }
 
   if (retried.error?.code === 'FORBIDDEN_MFA_REQUIRED') {
-    if (mfaRequiredHandler) mfaRequiredHandler();
+    const activeAal2Token = await getSupersededAal2Token(retryAccessToken);
+    if (!activeAal2Token && mfaRequiredHandler) {
+      mfaRequiredHandler();
+    }
     throw retried.error;
   }
 
   if (
-    retried.status === 401 ||
-    retried.error?.code === 'INVALID_TOKEN' ||
     retried.error?.code === 'FORBIDDEN_NOT_ADMIN' ||
     retried.error?.code === 'FORBIDDEN_INACTIVE_ADMIN'
   ) {
-    if (unauthorizedHandler) unauthorizedHandler();
+    if (unauthorizedHandler) {
+      unauthorizedHandler();
+    }
+  } else if (retried.status === 401 || retried.error?.code === 'INVALID_TOKEN') {
+    const activeAal2Token = await getSupersededAal2Token(retryAccessToken);
+    if (!activeAal2Token && unauthorizedHandler) {
+      unauthorizedHandler();
+    }
   }
 
   throw retried.error!;

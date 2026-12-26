@@ -147,11 +147,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     DEFAULT_IDLE_TIMEOUT_MINUTES,
   );
   const idleTimeoutMinutesRef = useRef<number>(readStoredIdleTimeoutMinutes());
-  const lastActivityRef = useRef<number>(readStoredLastActivity() ?? Date.now());
-  const lastPersistedActivityRef = useRef<number>(readStoredLastActivity() ?? 0);
+  const lastActivityRef = useRef<number>(Date.now());
+  const lastPersistedActivityRef = useRef<number>(0);
+  const freshLoginRef = useRef<boolean>(false);
   const adminRef = useRef<AdminProfile | null>(null);
   const mfaRedirectInFlightRef = useRef<boolean>(false);
+  const mfaUpgradeInFlightRef = useRef<boolean>(false);
   const idleLogoutInFlightRef = useRef<boolean>(false);
+  const unauthorizedInFlightRef = useRef<boolean>(false);
 
   useEffect(() => {
     adminRef.current = admin;
@@ -169,9 +172,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const recordFreshActivity = useCallback(() => {
     const now = Date.now();
+    freshLoginRef.current = true;
     lastActivityRef.current = now;
     lastPersistedActivityRef.current = now;
     writeStoredLastActivity(now);
+  }, []);
+
+  const resetLocalActivityState = useCallback(() => {
+    clearStoredLastActivity();
+    freshLoginRef.current = false;
+    lastPersistedActivityRef.current = 0;
+    lastActivityRef.current = Date.now();
   }, []);
 
   const clearConsoleState = useCallback(() => {
@@ -194,26 +205,51 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       idleLogoutInFlightRef.current = true;
       const mins = minutesOverride ?? idleTimeoutMinutesRef.current ?? readStoredIdleTimeoutMinutes();
       try {
-        clearStoredLastActivity();
-        lastPersistedActivityRef.current = 0;
+        resetLocalActivityState();
         clearConsoleState();
         setAuthError(buildIdleTimeoutError(mins));
-        await supabase.auth.signOut();
+        try {
+          await supabase.auth.signOut();
+        } catch {
+          // Ensure redirect proceeds even if remote sign-out fails
+        }
         navigate('/login', { replace: true });
       } finally {
         idleLogoutInFlightRef.current = false;
       }
     },
-    [clearConsoleState, navigate],
+    [clearConsoleState, navigate, resetLocalActivityState],
   );
 
-  const handleUnauthorized = useCallback(() => {
-    clearStoredLastActivity();
-    lastPersistedActivityRef.current = 0;
-    clearConsoleState();
-    void supabase.auth.signOut();
-    navigate('/login', { replace: true });
-  }, [clearConsoleState, navigate]);
+  const handleUnauthorized = useCallback(
+    async (reason?: AuthErrorState) => {
+      if (unauthorizedInFlightRef.current) return;
+      unauthorizedInFlightRef.current = true;
+      try {
+        resetLocalActivityState();
+        clearConsoleState();
+        if (reason) {
+          setAuthError(reason);
+        } else {
+          setAuthError((prev) =>
+            prev ?? {
+              code: 'INVALID_TOKEN',
+              message: 'Your administrator session has expired. Please sign in again.',
+            },
+          );
+        }
+        try {
+          await supabase.auth.signOut();
+        } catch {
+          // Ensure redirect proceeds even if remote sign-out fails
+        }
+        navigate('/login', { replace: true });
+      } finally {
+        unauthorizedInFlightRef.current = false;
+      }
+    },
+    [clearConsoleState, navigate, resetLocalActivityState],
+  );
 
   const handleMfaRequired = useCallback(
     async (errorMessage?: string) => {
@@ -256,7 +292,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
-    return registerUnauthorizedHandler(handleUnauthorized);
+    return registerUnauthorizedHandler(() => {
+      void handleUnauthorized();
+    });
   }, [handleUnauthorized]);
 
   useEffect(() => {
@@ -378,14 +416,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             return false;
           }
           if (err.code === 'FORBIDDEN_NOT_ADMIN' || err.code === 'FORBIDDEN_INACTIVE_ADMIN') {
+            resetLocalActivityState();
             setAuthError({ code: err.code, message: err.message });
             clearConsoleState();
-            await supabase.auth.signOut();
+            try {
+              await supabase.auth.signOut();
+            } catch {
+              // Ignore sign-out errors on revoked admin access
+            }
             return false;
           }
           if (err.code === 'INVALID_TOKEN' || err.status === 401) {
-            setAuthError({ code: 'INVALID_TOKEN', message: err.message });
-            handleUnauthorized();
+            await handleUnauthorized({ code: 'INVALID_TOKEN', message: err.message });
             return false;
           }
           setAuthError({ code: err.code, message: err.message });
@@ -398,7 +440,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
     },
-    [clearConsoleState, handleIdleTimeout, handleMfaRequired, handleUnauthorized, selectedDays],
+    [
+      clearConsoleState,
+      handleIdleTimeout,
+      handleMfaRequired,
+      handleUnauthorized,
+      resetLocalActivityState,
+      selectedDays,
+    ],
   );
 
   useEffect(() => {
@@ -413,6 +462,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         } = await supabase.auth.getSession();
 
         if (!session) {
+          resetLocalActivityState();
           return;
         }
 
@@ -424,6 +474,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (storedLastActivity !== null && Date.now() - storedLastActivity >= storedTimeoutMs) {
           await handleIdleTimeout(storedTimeoutMinutes);
           return;
+        }
+
+        if (storedLastActivity !== null) {
+          lastActivityRef.current = storedLastActivity;
+          lastPersistedActivityRef.current = storedLastActivity;
         }
 
         const mfaStatus = await checkMfaAssurance(session.user?.email);
@@ -466,11 +521,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             ? null
             : prev,
         );
-      } else if ((event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN') && adminRef.current) {
+      } else if (
+        (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN') &&
+        adminRef.current &&
+        !mfaUpgradeInFlightRef.current
+      ) {
         void (async () => {
           try {
             const { data: aalData, error: aalError } =
               await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+            if (mfaUpgradeInFlightRef.current) return;
             if (
               !aalError &&
               aalData &&
@@ -546,9 +606,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return false;
         }
 
+        recordFreshActivity();
         const hydrated = await hydrateAdminSession(selectedDays);
         if (hydrated) {
-          recordFreshActivity();
           navigate('/', { replace: true });
         }
         return hydrated;
@@ -571,6 +631,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
 
+      mfaUpgradeInFlightRef.current = true;
       setVerifyingMfa(true);
       setAuthError(null);
       try {
@@ -596,14 +657,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return false;
         }
 
+        const { data: directAal, error: directAalError } =
+          await supabase.auth.mfa.getAuthenticatorAssuranceLevel(data.access_token);
+        if (directAalError || directAal?.currentLevel !== 'aal2') {
+          setAuthError({
+            code: 'MFA_ASSURANCE_NOT_UPGRADED',
+            message:
+              directAalError?.message ||
+              'Your session assurance level was not upgraded to AAL2. Enter a fresh 6-digit code and try again.',
+          });
+          return false;
+        }
+
         const { data: existingSessionData } = await supabase.auth.getSession();
         let storedAlreadyAal2 = false;
         if (existingSessionData.session?.access_token) {
-          const { data: existingAal, error: existingAalError } =
-            await supabase.auth.mfa.getAuthenticatorAssuranceLevel(
-              existingSessionData.session.access_token,
-            );
-          storedAlreadyAal2 = !existingAalError && existingAal?.currentLevel === 'aal2';
+          if (existingSessionData.session.access_token === data.access_token) {
+            storedAlreadyAal2 = true;
+          } else {
+            const { data: existingAal, error: existingAalError } =
+              await supabase.auth.mfa.getAuthenticatorAssuranceLevel(
+                existingSessionData.session.access_token,
+              );
+            storedAlreadyAal2 = !existingAalError && existingAal?.currentLevel === 'aal2';
+          }
         }
 
         if (!storedAlreadyAal2) {
@@ -650,10 +727,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return false;
         }
 
-        setMfaChallenge(null);
+        recordFreshActivity();
         const hydrated = await hydrateAdminSession(selectedDays, upgradedAccessToken);
         if (hydrated) {
-          recordFreshActivity();
+          setMfaChallenge(null);
           navigate('/', { replace: true });
         }
         return hydrated;
@@ -667,6 +744,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         });
         return false;
       } finally {
+        mfaUpgradeInFlightRef.current = false;
         setVerifyingMfa(false);
       }
     },
@@ -675,14 +753,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(
     async (reason?: AuthErrorState) => {
-      clearStoredLastActivity();
-      lastPersistedActivityRef.current = 0;
-      await supabase.auth.signOut();
+      resetLocalActivityState();
+      try {
+        await supabase.auth.signOut();
+      } catch {
+        // Ensure local sign-out completes even if network call fails
+      }
       clearConsoleState();
       setAuthError(reason ?? null);
       navigate('/login', { replace: true });
     },
-    [clearConsoleState, navigate],
+    [clearConsoleState, navigate, resetLocalActivityState],
   );
 
   const cancelMfaChallenge = useCallback(async () => {
@@ -692,15 +773,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!admin) return;
 
-    const existingStored = readStoredLastActivity();
-    if (existingStored === null) {
-      recordFreshActivity();
+    if (freshLoginRef.current) {
+      freshLoginRef.current = false;
+      const now = Date.now();
+      lastActivityRef.current = now;
+      lastPersistedActivityRef.current = now;
+      writeStoredLastActivity(now);
     } else {
-      lastActivityRef.current = Math.max(lastActivityRef.current, existingStored);
-      lastPersistedActivityRef.current = existingStored;
+      const existingStored = readStoredLastActivity();
+      if (existingStored === null) {
+        recordFreshActivity();
+      } else {
+        lastActivityRef.current = existingStored;
+        lastPersistedActivityRef.current = existingStored;
+      }
     }
 
     const checkIdle = (): boolean => {
+      if (mfaUpgradeInFlightRef.current) return false;
       const storedActivity = readStoredLastActivity();
       const latestActivity =
         storedActivity !== null
